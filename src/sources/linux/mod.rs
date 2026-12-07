@@ -15,6 +15,7 @@ pub mod gpus;
 pub mod identity;
 pub mod igsc;
 pub mod kmsg;
+pub mod level_zero_info;
 pub mod liveness;
 pub mod origin;
 pub mod packages;
@@ -61,6 +62,9 @@ const CLIENTS_GROUP: &str = "drm-clients";
 const IGSC_GROUP: &str = "igsc";
 /// The guard group of the Level Zero liveness probe.
 const PROBE_GROUP: &str = "probe";
+/// The guard group of the Level Zero enumeration: a driver that hangs in initialisation must not
+/// skip the other user-mode tools, nor they it.
+const LEVEL_ZERO_GROUP: &str = "level-zero";
 /// Time a `--pid` source gets: up to a few hundred small reads of the process's `/proc` files.
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
 /// The root of sysfs.
@@ -875,6 +879,18 @@ fn tool_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
         Profile::Default,
         "Video acceleration driver, version and supported profiles.",
     ));
+    out.push(
+        builtin(
+            "tools/level-zero.txt",
+            |_| level_zero_info::level_zero_info("tools/level-zero.txt"),
+            Profile::Default,
+            "Level Zero drivers, devices, IP versions and Sysman state; the loader's driver search log.",
+        )
+        .gate(Gate::DeviceAccess)
+        .available(system::any_render_node_accessible)
+        .timeout(level_zero_info::SOURCE_TIMEOUT)
+        .group(LEVEL_ZERO_GROUP),
+    );
     if tools.vulkaninfo {
         out.push(tool_source(
             "tools/vulkaninfo.txt",

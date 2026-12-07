@@ -287,8 +287,10 @@ pub fn exit_immediately(code: i32) -> ! {
 }
 
 /// A minimal, safe binding of the Level Zero loader (`libze_loader.so.1`), loaded at run time with
-/// `dlopen`, for the liveness probe. Struct layouts, `stype` values and signatures follow
-/// `level_zero/ze_api.h` (Level Zero 1.x); every descriptor is passed with `pNext = NULL`.
+/// `dlopen`, for the liveness probe and the read-only enumeration. Struct layouts, `stype` values
+/// and signatures follow `level_zero/ze_api.h` and `level_zero/zes_api.h` (Level Zero 1.x); every
+/// descriptor is passed with `pNext = NULL`, except the IP version extension chained to the device
+/// properties.
 ///
 /// Handles are created only by this module, from successful calls. The context, the device memory
 /// and the command list free themselves on drop, in the order their borrows force (memory and list
@@ -438,6 +440,7 @@ pub mod level_zero {
     /// outlive any point at which closing it would be safe.
     pub struct LevelZero {
         functions: Functions,
+        queries: Queries,
     }
 
     /// The text of the last `dlopen`/`dlsym` error.
@@ -532,7 +535,10 @@ pub mod level_zero {
                     command_list_host_synchronize: symbol(library, c"zeCommandListHostSynchronize")?,
                 }
             };
-            Ok(Self { functions })
+            // SAFETY: as above; each optional entry point's type is its `ze_api.h`/`zes_api.h`
+            // signature.
+            let queries = unsafe { Queries::resolve(library) };
+            Ok(Self { functions, queries })
         }
 
         /// `zeInit(flags)`.
@@ -728,6 +734,867 @@ pub mod level_zero {
         fn drop(&mut self) {
             // SAFETY: the handle came from zeCommandListCreateImmediate on this context.
             unsafe { (self.context.ze.functions.command_list_destroy)(self.handle) };
+        }
+    }
+
+    // ---- read-only queries: core properties and Sysman ----------------------------------------
+    //
+    // These entry points are resolved one by one: an older loader that lacks one still runs the
+    // rest, and the wrapper returns [`ZE_RESULT_MISSING_ENTRY_POINT`] instead.
+
+    /// Returned by a wrapper whose entry point the loader does not export. Not a `ze_result_t`
+    /// value: those stop at `0x7fffffff`.
+    pub const ZE_RESULT_MISSING_ENTRY_POINT: ZeResult = u32::MAX;
+    /// `ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COMPUTE`.
+    pub const QUEUE_GROUP_COMPUTE: u32 = 1;
+    /// `ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COPY`.
+    pub const QUEUE_GROUP_COPY: u32 = 2;
+
+    const ZE_STRUCTURE_TYPE_DRIVER_PROPERTIES: u32 = 0x1;
+    const ZE_STRUCTURE_TYPE_COMMAND_QUEUE_GROUP_PROPERTIES: u32 = 0x6;
+    const ZE_STRUCTURE_TYPE_DEVICE_MEMORY_PROPERTIES: u32 = 0x7;
+    const ZE_STRUCTURE_TYPE_PCI_EXT_PROPERTIES: u32 = 0x1_0008;
+    const ZE_STRUCTURE_TYPE_DEVICE_IP_VERSION_EXT: u32 = 0x1_000f;
+    const ZES_STRUCTURE_TYPE_PCI_PROPERTIES: u32 = 0x2;
+    const ZES_STRUCTURE_TYPE_FIRMWARE_PROPERTIES: u32 = 0x8;
+    const ZES_STRUCTURE_TYPE_FREQ_PROPERTIES: u32 = 0x9;
+    const ZES_STRUCTURE_TYPE_MEM_PROPERTIES: u32 = 0xb;
+    const ZES_STRUCTURE_TYPE_TEMP_PROPERTIES: u32 = 0x14;
+    const ZES_STRUCTURE_TYPE_DEVICE_STATE: u32 = 0x15;
+    const ZES_STRUCTURE_TYPE_PCI_STATE: u32 = 0x17;
+    const ZES_STRUCTURE_TYPE_FREQ_STATE: u32 = 0x1b;
+    const ZES_STRUCTURE_TYPE_MEM_STATE: u32 = 0x1e;
+    const ZES_STRING_PROPERTY_SIZE: usize = 64;
+
+    /// `ze_driver_properties_t`. The UUID is read but never reported.
+    #[repr(C)]
+    struct ZeDriverProperties {
+        stype: u32,
+        p_next: *mut c_void,
+        uuid: [u8; 16],
+        driver_version: u32,
+    }
+
+    /// `ze_device_ip_version_ext_t`, chained to `ze_device_properties_t`.
+    #[repr(C)]
+    struct ZeDeviceIpVersionExt {
+        stype: u32,
+        p_next: *const c_void,
+        ip_version: u32,
+    }
+
+    /// `ze_pci_address_ext_t` and `zes_pci_address_t`.
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub struct PciAddress {
+        pub domain: u32,
+        pub bus: u32,
+        pub device: u32,
+        pub function: u32,
+    }
+
+    /// `ze_pci_speed_ext_t` and `zes_pci_speed_t`; -1 is unknown.
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub struct PciSpeed {
+        pub generation: i32,
+        pub width: i32,
+        pub max_bandwidth: i64,
+    }
+
+    /// `ze_pci_ext_properties_t`.
+    #[repr(C)]
+    struct ZePciExtProperties {
+        stype: u32,
+        p_next: *mut c_void,
+        address: PciAddress,
+        max_speed: PciSpeed,
+    }
+
+    /// `ze_device_memory_properties_t`.
+    #[repr(C)]
+    struct ZeDeviceMemoryProperties {
+        stype: u32,
+        p_next: *mut c_void,
+        flags: u32,
+        max_clock_rate: u32,
+        max_bus_width: u32,
+        total_size: u64,
+        name: [c_char; ZE_MAX_DEVICE_NAME],
+    }
+
+    /// `ze_command_queue_group_properties_t`.
+    #[repr(C)]
+    struct ZeCommandQueueGroupProperties {
+        stype: u32,
+        p_next: *mut c_void,
+        flags: u32,
+        max_memory_fill_pattern_size: usize,
+        num_queues: u32,
+    }
+
+    /// `zes_device_state_t`.
+    #[repr(C)]
+    struct ZesDeviceState {
+        stype: u32,
+        p_next: *const c_void,
+        reset: u32,
+        repaired: u32,
+    }
+
+    /// `zes_pci_properties_t`.
+    #[repr(C)]
+    struct ZesPciProperties {
+        stype: u32,
+        p_next: *mut c_void,
+        address: PciAddress,
+        max_speed: PciSpeed,
+        have_bandwidth_counters: u8,
+        have_packet_counters: u8,
+        have_replay_counters: u8,
+    }
+
+    /// `zes_pci_state_t`.
+    #[repr(C)]
+    struct ZesPciState {
+        stype: u32,
+        p_next: *const c_void,
+        status: u32,
+        quality_issues: u32,
+        stability_issues: u32,
+        speed: PciSpeed,
+    }
+
+    /// `zes_firmware_properties_t`.
+    #[repr(C)]
+    struct ZesFirmwareProperties {
+        stype: u32,
+        p_next: *mut c_void,
+        on_subdevice: u8,
+        subdevice_id: u32,
+        can_control: u8,
+        name: [c_char; ZES_STRING_PROPERTY_SIZE],
+        version: [c_char; ZES_STRING_PROPERTY_SIZE],
+    }
+
+    /// `zes_freq_properties_t`.
+    #[repr(C)]
+    struct ZesFreqProperties {
+        stype: u32,
+        p_next: *mut c_void,
+        domain: u32,
+        on_subdevice: u8,
+        subdevice_id: u32,
+        can_control: u8,
+        is_throttle_event_supported: u8,
+        min: f64,
+        max: f64,
+    }
+
+    /// `zes_freq_state_t`.
+    #[repr(C)]
+    struct ZesFreqState {
+        stype: u32,
+        p_next: *const c_void,
+        current_voltage: f64,
+        request: f64,
+        tdp: f64,
+        efficient: f64,
+        actual: f64,
+        throttle_reasons: u32,
+    }
+
+    /// `zes_mem_properties_t`.
+    #[repr(C)]
+    struct ZesMemProperties {
+        stype: u32,
+        p_next: *mut c_void,
+        memory_type: u32,
+        on_subdevice: u8,
+        subdevice_id: u32,
+        location: u32,
+        physical_size: u64,
+        bus_width: i32,
+        num_channels: i32,
+    }
+
+    /// `zes_mem_state_t`.
+    #[repr(C)]
+    struct ZesMemState {
+        stype: u32,
+        p_next: *const c_void,
+        health: u32,
+        free: u64,
+        size: u64,
+    }
+
+    /// `zes_temp_properties_t`.
+    #[repr(C)]
+    struct ZesTempProperties {
+        stype: u32,
+        p_next: *mut c_void,
+        sensor_type: u32,
+        on_subdevice: u8,
+        subdevice_id: u32,
+        max_temperature: f64,
+        is_critical_temp_supported: u8,
+        is_threshold1_supported: u8,
+        is_threshold2_supported: u8,
+    }
+
+    // Sizes and offsets of the x86-64 layouts, as a C program built against the Level Zero 1.34
+    // headers prints them.
+    const _: () = assert!(std::mem::size_of::<ZeDriverProperties>() == 40);
+    const _: () = assert!(std::mem::offset_of!(ZeDriverProperties, driver_version) == 32);
+    const _: () = assert!(std::mem::size_of::<ZeDeviceIpVersionExt>() == 24);
+    const _: () = assert!(std::mem::offset_of!(ZeDeviceIpVersionExt, ip_version) == 16);
+    const _: () = assert!(std::mem::size_of::<ZePciExtProperties>() == 48);
+    const _: () = assert!(std::mem::offset_of!(ZePciExtProperties, max_speed) == 32);
+    const _: () = assert!(std::mem::size_of::<ZeDeviceMemoryProperties>() == 296);
+    const _: () = assert!(std::mem::offset_of!(ZeDeviceMemoryProperties, total_size) == 32);
+    const _: () = assert!(std::mem::offset_of!(ZeDeviceMemoryProperties, name) == 40);
+    const _: () = assert!(std::mem::size_of::<ZeCommandQueueGroupProperties>() == 40);
+    const _: () = assert!(std::mem::offset_of!(ZeCommandQueueGroupProperties, num_queues) == 32);
+    const _: () = assert!(std::mem::size_of::<ZesDeviceState>() == 24);
+    const _: () = assert!(std::mem::offset_of!(ZesDeviceState, repaired) == 20);
+    const _: () = assert!(std::mem::size_of::<ZesPciProperties>() == 56);
+    const _: () = assert!(std::mem::offset_of!(ZesPciProperties, have_replay_counters) == 50);
+    const _: () = assert!(std::mem::size_of::<ZesPciState>() == 48);
+    const _: () = assert!(std::mem::offset_of!(ZesPciState, speed) == 32);
+    const _: () = assert!(std::mem::size_of::<ZesFirmwareProperties>() == 160);
+    const _: () = assert!(std::mem::offset_of!(ZesFirmwareProperties, name) == 25);
+    const _: () = assert!(std::mem::offset_of!(ZesFirmwareProperties, version) == 89);
+    const _: () = assert!(std::mem::size_of::<ZesFreqProperties>() == 48);
+    const _: () = assert!(std::mem::offset_of!(ZesFreqProperties, min) == 32);
+    const _: () = assert!(std::mem::size_of::<ZesFreqState>() == 64);
+    const _: () = assert!(std::mem::offset_of!(ZesFreqState, actual) == 48);
+    const _: () = assert!(std::mem::offset_of!(ZesFreqState, throttle_reasons) == 56);
+    const _: () = assert!(std::mem::size_of::<ZesMemProperties>() == 48);
+    const _: () = assert!(std::mem::offset_of!(ZesMemProperties, physical_size) == 32);
+    const _: () = assert!(std::mem::offset_of!(ZesMemProperties, num_channels) == 44);
+    const _: () = assert!(std::mem::size_of::<ZesMemState>() == 40);
+    const _: () = assert!(std::mem::offset_of!(ZesMemState, size) == 32);
+    const _: () = assert!(std::mem::size_of::<ZesTempProperties>() == 48);
+    const _: () = assert!(std::mem::offset_of!(ZesTempProperties, max_temperature) == 32);
+    const _: () = assert!(std::mem::offset_of!(ZesTempProperties, is_threshold2_supported) == 42);
+
+    /// `f(handle, count, buffer)`: zeDeviceGet, zeDeviceGetSubDevices and the Sysman `Enum`
+    /// functions.
+    type ZeEnumerate = unsafe extern "C" fn(Handle, *mut u32, *mut Handle) -> ZeResult;
+    /// `f(handle, out)`: every query that fills one struct.
+    type ZeGet<T> = unsafe extern "C" fn(Handle, *mut T) -> ZeResult;
+    /// `f(handle, count, array)`: the queries that fill an array of structs.
+    type ZeGetArray<T> = unsafe extern "C" fn(Handle, *mut u32, *mut T) -> ZeResult;
+
+    /// The read-only entry points, each optional.
+    struct Queries {
+        driver_get_api_version: Option<ZeGet<u32>>,
+        driver_get_properties: Option<ZeGet<ZeDriverProperties>>,
+        device_get_properties: Option<ZeGet<ZeDeviceProperties>>,
+        device_get_sub_devices: Option<ZeEnumerate>,
+        device_get_memory_properties: Option<ZeGetArray<ZeDeviceMemoryProperties>>,
+        device_get_command_queue_group_properties: Option<ZeGetArray<ZeCommandQueueGroupProperties>>,
+        device_pci_get_properties_ext: Option<ZeGet<ZePciExtProperties>>,
+        zes_init: Option<ZeInit>,
+        zes_driver_get: Option<ZeDriverGet>,
+        zes_device_get: Option<ZeEnumerate>,
+        zes_device_get_state: Option<ZeGet<ZesDeviceState>>,
+        zes_device_pci_get_properties: Option<ZeGet<ZesPciProperties>>,
+        zes_device_pci_get_state: Option<ZeGet<ZesPciState>>,
+        zes_device_enum_firmwares: Option<ZeEnumerate>,
+        zes_firmware_get_properties: Option<ZeGet<ZesFirmwareProperties>>,
+        zes_device_enum_frequency_domains: Option<ZeEnumerate>,
+        zes_frequency_get_properties: Option<ZeGet<ZesFreqProperties>>,
+        zes_frequency_get_state: Option<ZeGet<ZesFreqState>>,
+        zes_device_enum_memory_modules: Option<ZeEnumerate>,
+        zes_memory_get_properties: Option<ZeGet<ZesMemProperties>>,
+        zes_memory_get_state: Option<ZeGet<ZesMemState>>,
+        zes_device_enum_temperature_sensors: Option<ZeEnumerate>,
+        zes_temperature_get_properties: Option<ZeGet<ZesTempProperties>>,
+        zes_temperature_get_state: Option<ZeGet<f64>>,
+    }
+
+    impl Queries {
+        /// Resolves every entry point that `library` exports.
+        ///
+        /// # Safety
+        /// `library` must be a live handle of the Level Zero loader, whose symbols have the
+        /// signatures the field types give.
+        unsafe fn resolve(library: *mut c_void) -> Self {
+            /// [`symbol`], absent instead of an error.
+            ///
+            /// # Safety
+            /// As for [`symbol`].
+            unsafe fn optional<F: Copy>(library: *mut c_void, name: &CStr) -> Option<F> {
+                // SAFETY: forwarded from the caller.
+                unsafe { symbol(library, name) }.ok()
+            }
+            // SAFETY: `library` is live and each field type is the symbol's signature (caller).
+            unsafe {
+                Self {
+                    driver_get_api_version: optional(library, c"zeDriverGetApiVersion"),
+                    driver_get_properties: optional(library, c"zeDriverGetProperties"),
+                    device_get_properties: optional(library, c"zeDeviceGetProperties"),
+                    device_get_sub_devices: optional(library, c"zeDeviceGetSubDevices"),
+                    device_get_memory_properties: optional(library, c"zeDeviceGetMemoryProperties"),
+                    device_get_command_queue_group_properties: optional(
+                        library,
+                        c"zeDeviceGetCommandQueueGroupProperties",
+                    ),
+                    device_pci_get_properties_ext: optional(library, c"zeDevicePciGetPropertiesExt"),
+                    zes_init: optional(library, c"zesInit"),
+                    zes_driver_get: optional(library, c"zesDriverGet"),
+                    zes_device_get: optional(library, c"zesDeviceGet"),
+                    zes_device_get_state: optional(library, c"zesDeviceGetState"),
+                    zes_device_pci_get_properties: optional(library, c"zesDevicePciGetProperties"),
+                    zes_device_pci_get_state: optional(library, c"zesDevicePciGetState"),
+                    zes_device_enum_firmwares: optional(library, c"zesDeviceEnumFirmwares"),
+                    zes_firmware_get_properties: optional(library, c"zesFirmwareGetProperties"),
+                    zes_device_enum_frequency_domains: optional(library, c"zesDeviceEnumFrequencyDomains"),
+                    zes_frequency_get_properties: optional(library, c"zesFrequencyGetProperties"),
+                    zes_frequency_get_state: optional(library, c"zesFrequencyGetState"),
+                    zes_device_enum_memory_modules: optional(library, c"zesDeviceEnumMemoryModules"),
+                    zes_memory_get_properties: optional(library, c"zesMemoryGetProperties"),
+                    zes_memory_get_state: optional(library, c"zesMemoryGetState"),
+                    zes_device_enum_temperature_sensors: optional(
+                        library,
+                        c"zesDeviceEnumTemperatureSensors",
+                    ),
+                    zes_temperature_get_properties: optional(library, c"zesTemperatureGetProperties"),
+                    zes_temperature_get_state: optional(library, c"zesTemperatureGetState"),
+                }
+            }
+        }
+    }
+
+    /// `Ok(())` for `ZE_RESULT_SUCCESS`, else the code.
+    fn succeeded(result: ZeResult) -> Result<(), ZeResult> {
+        (result == ZE_RESULT_SUCCESS).then_some(()).ok_or(result)
+    }
+
+    /// An all-zero `T` with its leading `u32` (the `stype`) set when `stype` is given.
+    ///
+    /// # Safety
+    /// `T` must be plain data for which all-zero bytes is valid, starting with a `u32` when
+    /// `stype` is given.
+    unsafe fn zeroed_with_stype<T>(stype: Option<u32>) -> T {
+        // SAFETY: the caller guarantees all-zero bytes is a valid `T`.
+        let mut value: T = unsafe { std::mem::zeroed() };
+        if let Some(stype) = stype {
+            // SAFETY: the caller guarantees `T` starts with a `u32`.
+            unsafe { (&raw mut value).cast::<u32>().write(stype) };
+        }
+        value
+    }
+
+    /// Calls `f(handle, &mut value)` on a [`zeroed_with_stype`] value.
+    ///
+    /// # Safety
+    /// As for [`zeroed_with_stype`], and `handle` must be a live handle of the kind `f` takes.
+    unsafe fn get_one<T>(f: Option<ZeGet<T>>, handle: Handle, stype: Option<u32>) -> Result<T, ZeResult> {
+        let f = f.ok_or(ZE_RESULT_MISSING_ENTRY_POINT)?;
+        // SAFETY: forwarded from the caller.
+        let mut value: T = unsafe { zeroed_with_stype(stype) };
+        // SAFETY: `handle` is live (caller) and `value` is a writable `T`.
+        succeeded(unsafe { f(handle, &raw mut value) })?;
+        Ok(value)
+    }
+
+    /// The enumeration pattern of [`enumerate`] for an optional entry point.
+    ///
+    /// # Safety
+    /// `handle` must be a live handle of the kind `f` takes.
+    unsafe fn enumerate_with(f: Option<ZeEnumerate>, handle: Handle) -> Result<Vec<Handle>, ZeResult> {
+        let f = f.ok_or(ZE_RESULT_MISSING_ENTRY_POINT)?;
+        // SAFETY: `handle` is live (caller); `count` and `handles` are as `enumerate` passes them.
+        enumerate(|count, handles| unsafe { f(handle, count, handles) })
+    }
+
+    /// The array query pattern: the count, then that many structs with their stype set.
+    ///
+    /// # Safety
+    /// As for [`get_one`], with `T` starting with a `u32` stype.
+    unsafe fn get_array<T>(f: Option<ZeGetArray<T>>, handle: Handle, stype: u32) -> Result<Vec<T>, ZeResult> {
+        let f = f.ok_or(ZE_RESULT_MISSING_ENTRY_POINT)?;
+        let mut count = 0u32;
+        // SAFETY: `handle` is live (caller); a NULL array asks for the count only.
+        succeeded(unsafe { f(handle, &raw mut count, std::ptr::null_mut()) })?;
+        // SAFETY: forwarded from the caller.
+        let mut values: Vec<T> = (0..count).map(|_| unsafe { zeroed_with_stype(Some(stype)) }).collect();
+        // SAFETY: `values` holds `count` writable structs.
+        succeeded(unsafe { f(handle, &raw mut count, values.as_mut_ptr()) })?;
+        values.truncate(count as usize);
+        Ok(values)
+    }
+
+    /// A C string array that is NUL-terminated, or full, as text.
+    fn c_text(chars: &[c_char]) -> String {
+        // SAFETY: `c_char` and `u8` have the same size and alignment and every bit pattern is
+        // valid for both, so the slice may be viewed as bytes for its whole length.
+        let bytes = unsafe { std::slice::from_raw_parts(chars.as_ptr().cast::<u8>(), chars.len()) };
+        CStr::from_bytes_until_nul(bytes)
+            .map_or_else(|_| String::from_utf8_lossy(bytes), CStr::to_string_lossy)
+            .into_owned()
+    }
+
+    /// The sub-device id when a Sysman component sits on one.
+    fn on_subdevice(flag: u8, id: u32) -> Option<u32> {
+        (flag != 0).then_some(id)
+    }
+
+    /// Every field of `ze_device_properties_t` the enumeration reports.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct DeviceDetails {
+        pub base: DeviceProperties,
+        /// `ze_device_property_flags_t`.
+        pub flags: u32,
+        pub subdevice_id: u32,
+        /// MHz.
+        pub core_clock_rate: u32,
+        pub max_hardware_contexts: u32,
+        pub num_threads_per_eu: u32,
+        pub physical_eu_simd_width: u32,
+        pub num_eus_per_subslice: u32,
+        pub num_subslices_per_slice: u32,
+        pub num_slices: u32,
+    }
+
+    /// One `ze_device_memory_properties_t`.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct MemoryProperties {
+        pub name: String,
+        pub total_size: u64,
+        /// MHz.
+        pub max_clock_rate: u32,
+        /// Bits.
+        pub max_bus_width: u32,
+    }
+
+    /// One `ze_command_queue_group_properties_t`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct QueueGroup {
+        /// `ze_command_queue_group_property_flags_t`.
+        pub flags: u32,
+        pub num_queues: u32,
+    }
+
+    /// A Sysman driver handle.
+    #[derive(Debug, Clone, Copy)]
+    pub struct SysmanDriver(Handle);
+    /// A Sysman device handle.
+    #[derive(Debug, Clone, Copy)]
+    pub struct SysmanDevice(Handle);
+
+    /// `zes_device_state_t`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct DeviceState {
+        /// `zes_reset_reason_flags_t`.
+        pub reset_reasons: u32,
+        /// `zes_repair_status_t`.
+        pub repaired: u32,
+    }
+
+    /// `zes_pci_state_t`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct PciState {
+        /// `zes_pci_link_status_t`.
+        pub status: u32,
+        pub quality_issues: u32,
+        pub stability_issues: u32,
+        pub speed: PciSpeed,
+    }
+
+    /// A firmware as Sysman names it.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Firmware {
+        pub name: String,
+        pub version: String,
+        pub subdevice: Option<u32>,
+    }
+
+    /// `zes_freq_state_t`, in MHz; negative is unknown.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct FrequencyState {
+        pub request: f64,
+        pub tdp: f64,
+        pub efficient: f64,
+        pub actual: f64,
+        /// `zes_freq_throttle_reason_flags_t`.
+        pub throttle_reasons: u32,
+    }
+
+    /// A frequency domain and its current state.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct FrequencyDomain {
+        /// `zes_freq_domain_t`.
+        pub domain: u32,
+        pub subdevice: Option<u32>,
+        pub min: f64,
+        pub max: f64,
+        pub state: Result<FrequencyState, ZeResult>,
+    }
+
+    /// `zes_mem_state_t`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct MemoryState {
+        /// `zes_mem_health_t`.
+        pub health: u32,
+        pub free: u64,
+        pub size: u64,
+    }
+
+    /// A memory module and its current state.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct MemoryModule {
+        /// `zes_mem_type_t`.
+        pub memory_type: u32,
+        /// `zes_mem_loc_t`.
+        pub location: u32,
+        pub subdevice: Option<u32>,
+        pub physical_size: u64,
+        pub bus_width: i32,
+        pub channels: i32,
+        pub state: Result<MemoryState, ZeResult>,
+    }
+
+    /// A temperature sensor and its current reading in degrees Celsius.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct TemperatureSensor {
+        /// `zes_temp_sensors_t`.
+        pub sensor: u32,
+        pub subdevice: Option<u32>,
+        pub max: f64,
+        pub current: Result<f64, ZeResult>,
+    }
+
+    impl LevelZero {
+        /// `zeDriverGetApiVersion`: `ZE_MAKE_VERSION(major, minor)`.
+        pub fn driver_api_version(&self, driver: Driver) -> Result<u32, ZeResult> {
+            // SAFETY: `u32` is plain data; `driver` came from zeDriverGet.
+            unsafe { get_one(self.queries.driver_get_api_version, driver.0, None) }
+        }
+
+        /// `zeDriverGetProperties`: the driver version (the UUID is not returned).
+        pub fn driver_version(&self, driver: Driver) -> Result<u32, ZeResult> {
+            // SAFETY: the struct is plain data with a leading stype; `driver` came from
+            // zeDriverGet.
+            unsafe {
+                get_one(
+                    self.queries.driver_get_properties,
+                    driver.0,
+                    Some(ZE_STRUCTURE_TYPE_DRIVER_PROPERTIES),
+                )
+            }
+            .map(|properties| properties.driver_version)
+        }
+
+        /// `zeDeviceGetProperties` with every field the enumeration reports.
+        pub fn device_details(&self, device: Device) -> Result<DeviceDetails, ZeResult> {
+            // SAFETY: the struct is plain data with a leading stype; `device` came from
+            // zeDeviceGet or zeDeviceGetSubDevices.
+            let raw: ZeDeviceProperties = unsafe {
+                get_one(
+                    self.queries.device_get_properties,
+                    device.0,
+                    Some(ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES),
+                )
+            }?;
+            Ok(DeviceDetails {
+                base: DeviceProperties {
+                    device_type: raw.device_type,
+                    vendor_id: raw.vendor_id,
+                    device_id: raw.device_id,
+                    max_mem_alloc_size: raw.max_mem_alloc_size,
+                    name: c_text(&raw.name),
+                },
+                flags: raw.flags,
+                subdevice_id: raw.subdevice_id,
+                core_clock_rate: raw.core_clock_rate,
+                max_hardware_contexts: raw.max_hardware_contexts,
+                num_threads_per_eu: raw.num_threads_per_eu,
+                physical_eu_simd_width: raw.physical_eu_simd_width,
+                num_eus_per_subslice: raw.num_eus_per_subslice,
+                num_subslices_per_slice: raw.num_subslices_per_slice,
+                num_slices: raw.num_slices,
+            })
+        }
+
+        /// The IP version, from `ze_device_ip_version_ext_t` chained to `zeDeviceGetProperties`.
+        pub fn device_ip_version(&self, device: Device) -> Result<u32, ZeResult> {
+            let f = self.queries.device_get_properties.ok_or(ZE_RESULT_MISSING_ENTRY_POINT)?;
+            let mut ip = ZeDeviceIpVersionExt {
+                stype: ZE_STRUCTURE_TYPE_DEVICE_IP_VERSION_EXT,
+                p_next: std::ptr::null(),
+                ip_version: 0,
+            };
+            // SAFETY: the struct is plain data with a leading stype.
+            let mut properties: ZeDeviceProperties =
+                unsafe { zeroed_with_stype(Some(ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES)) };
+            properties.p_next = (&raw mut ip).cast::<c_void>();
+            // SAFETY: `device` is live; `properties` and the chained `ip` are writable and live for
+            // the call.
+            succeeded(unsafe { f(device.0, &raw mut properties) })?;
+            Ok(ip.ip_version)
+        }
+
+        /// `zeDevicePciGetPropertiesExt`: the PCI address and fastest link of the device.
+        pub fn device_pci(&self, device: Device) -> Result<(PciAddress, PciSpeed), ZeResult> {
+            // SAFETY: the struct is plain data with a leading stype; `device` is live.
+            let raw: ZePciExtProperties = unsafe {
+                get_one(
+                    self.queries.device_pci_get_properties_ext,
+                    device.0,
+                    Some(ZE_STRUCTURE_TYPE_PCI_EXT_PROPERTIES),
+                )
+            }?;
+            Ok((raw.address, raw.max_speed))
+        }
+
+        /// `zeDeviceGetSubDevices`.
+        pub fn sub_devices(&self, device: Device) -> Result<Vec<Device>, ZeResult> {
+            // SAFETY: `device` is live.
+            let handles = unsafe { enumerate_with(self.queries.device_get_sub_devices, device.0) }?;
+            Ok(handles.into_iter().map(Device).collect())
+        }
+
+        /// `zeDeviceGetMemoryProperties`.
+        pub fn memory_properties(&self, device: Device) -> Result<Vec<MemoryProperties>, ZeResult> {
+            // SAFETY: the struct is plain data with a leading stype; `device` is live.
+            let raw = unsafe {
+                get_array(
+                    self.queries.device_get_memory_properties,
+                    device.0,
+                    ZE_STRUCTURE_TYPE_DEVICE_MEMORY_PROPERTIES,
+                )
+            }?;
+            Ok(raw
+                .iter()
+                .map(|memory| MemoryProperties {
+                    name: c_text(&memory.name),
+                    total_size: memory.total_size,
+                    max_clock_rate: memory.max_clock_rate,
+                    max_bus_width: memory.max_bus_width,
+                })
+                .collect())
+        }
+
+        /// `zeDeviceGetCommandQueueGroupProperties`, in ordinal order.
+        pub fn queue_groups(&self, device: Device) -> Result<Vec<QueueGroup>, ZeResult> {
+            // SAFETY: the struct is plain data with a leading stype; `device` is live.
+            let raw = unsafe {
+                get_array(
+                    self.queries.device_get_command_queue_group_properties,
+                    device.0,
+                    ZE_STRUCTURE_TYPE_COMMAND_QUEUE_GROUP_PROPERTIES,
+                )
+            }?;
+            Ok(raw
+                .iter()
+                .map(|group| QueueGroup { flags: group.flags, num_queues: group.num_queues })
+                .collect())
+        }
+
+        /// `zesInit(flags)`.
+        #[must_use]
+        pub fn sysman_init(&self, flags: u32) -> ZeResult {
+            // SAFETY: zesInit takes a flag word and may be called more than once.
+            self.queries.zes_init.map_or(ZE_RESULT_MISSING_ENTRY_POINT, |f| unsafe { f(flags) })
+        }
+
+        /// `zesDriverGet`.
+        pub fn sysman_drivers(&self) -> Result<Vec<SysmanDriver>, ZeResult> {
+            let f = self.queries.zes_driver_get.ok_or(ZE_RESULT_MISSING_ENTRY_POINT)?;
+            // SAFETY: `count` points to a live u32 and `handles` is NULL or holds `*count` slots.
+            let handles = enumerate(|count, handles| unsafe { f(count, handles) })?;
+            Ok(handles.into_iter().map(SysmanDriver).collect())
+        }
+
+        /// `zesDeviceGet`.
+        pub fn sysman_devices(&self, driver: SysmanDriver) -> Result<Vec<SysmanDevice>, ZeResult> {
+            // SAFETY: `driver` came from zesDriverGet.
+            let handles = unsafe { enumerate_with(self.queries.zes_device_get, driver.0) }?;
+            Ok(handles.into_iter().map(SysmanDevice).collect())
+        }
+
+        /// `zesDevicePciGetProperties`: the PCI address of a Sysman device.
+        pub fn sysman_pci_address(&self, device: SysmanDevice) -> Result<PciAddress, ZeResult> {
+            // SAFETY: the struct is plain data with a leading stype; `device` came from zesDeviceGet.
+            let raw: ZesPciProperties = unsafe {
+                get_one(
+                    self.queries.zes_device_pci_get_properties,
+                    device.0,
+                    Some(ZES_STRUCTURE_TYPE_PCI_PROPERTIES),
+                )
+            }?;
+            Ok(raw.address)
+        }
+
+        /// `zesDeviceGetState`.
+        pub fn sysman_state(&self, device: SysmanDevice) -> Result<DeviceState, ZeResult> {
+            // SAFETY: the struct is plain data with a leading stype; `device` came from zesDeviceGet.
+            let raw: ZesDeviceState = unsafe {
+                get_one(self.queries.zes_device_get_state, device.0, Some(ZES_STRUCTURE_TYPE_DEVICE_STATE))
+            }?;
+            Ok(DeviceState { reset_reasons: raw.reset, repaired: raw.repaired })
+        }
+
+        /// `zesDevicePciGetState`.
+        pub fn sysman_pci_state(&self, device: SysmanDevice) -> Result<PciState, ZeResult> {
+            // SAFETY: the struct is plain data with a leading stype; `device` came from zesDeviceGet.
+            let raw: ZesPciState = unsafe {
+                get_one(self.queries.zes_device_pci_get_state, device.0, Some(ZES_STRUCTURE_TYPE_PCI_STATE))
+            }?;
+            Ok(PciState {
+                status: raw.status,
+                quality_issues: raw.quality_issues,
+                stability_issues: raw.stability_issues,
+                speed: raw.speed,
+            })
+        }
+
+        /// `zesDeviceEnumFirmwares` and the properties of each.
+        pub fn sysman_firmwares(
+            &self,
+            device: SysmanDevice,
+        ) -> Result<Vec<Result<Firmware, ZeResult>>, ZeResult> {
+            // SAFETY: `device` came from zesDeviceGet.
+            let handles = unsafe { enumerate_with(self.queries.zes_device_enum_firmwares, device.0) }?;
+            Ok(handles
+                .into_iter()
+                .map(|handle| {
+                    // SAFETY: the struct is plain data with a leading stype; `handle` came from the
+                    // enumeration above.
+                    let raw: ZesFirmwareProperties = unsafe {
+                        get_one(
+                            self.queries.zes_firmware_get_properties,
+                            handle,
+                            Some(ZES_STRUCTURE_TYPE_FIRMWARE_PROPERTIES),
+                        )
+                    }?;
+                    Ok(Firmware {
+                        name: c_text(&raw.name),
+                        version: c_text(&raw.version),
+                        subdevice: on_subdevice(raw.on_subdevice, raw.subdevice_id),
+                    })
+                })
+                .collect())
+        }
+
+        /// `zesDeviceEnumFrequencyDomains`, the properties and the state of each.
+        pub fn sysman_frequencies(
+            &self,
+            device: SysmanDevice,
+        ) -> Result<Vec<Result<FrequencyDomain, ZeResult>>, ZeResult> {
+            // SAFETY: `device` came from zesDeviceGet.
+            let handles =
+                unsafe { enumerate_with(self.queries.zes_device_enum_frequency_domains, device.0) }?;
+            Ok(handles
+                .into_iter()
+                .map(|handle| {
+                    // SAFETY: the structs are plain data with a leading stype; `handle` came from
+                    // the enumeration above.
+                    let properties: ZesFreqProperties = unsafe {
+                        get_one(
+                            self.queries.zes_frequency_get_properties,
+                            handle,
+                            Some(ZES_STRUCTURE_TYPE_FREQ_PROPERTIES),
+                        )
+                    }?;
+                    // SAFETY: as above.
+                    let state: Result<ZesFreqState, ZeResult> = unsafe {
+                        get_one(
+                            self.queries.zes_frequency_get_state,
+                            handle,
+                            Some(ZES_STRUCTURE_TYPE_FREQ_STATE),
+                        )
+                    };
+                    Ok(FrequencyDomain {
+                        domain: properties.domain,
+                        subdevice: on_subdevice(properties.on_subdevice, properties.subdevice_id),
+                        min: properties.min,
+                        max: properties.max,
+                        state: state.map(|state| FrequencyState {
+                            request: state.request,
+                            tdp: state.tdp,
+                            efficient: state.efficient,
+                            actual: state.actual,
+                            throttle_reasons: state.throttle_reasons,
+                        }),
+                    })
+                })
+                .collect())
+        }
+
+        /// `zesDeviceEnumMemoryModules`, the properties and the state of each.
+        pub fn sysman_memory(
+            &self,
+            device: SysmanDevice,
+        ) -> Result<Vec<Result<MemoryModule, ZeResult>>, ZeResult> {
+            // SAFETY: `device` came from zesDeviceGet.
+            let handles = unsafe { enumerate_with(self.queries.zes_device_enum_memory_modules, device.0) }?;
+            Ok(handles
+                .into_iter()
+                .map(|handle| {
+                    // SAFETY: the structs are plain data with a leading stype; `handle` came from
+                    // the enumeration above.
+                    let properties: ZesMemProperties = unsafe {
+                        get_one(
+                            self.queries.zes_memory_get_properties,
+                            handle,
+                            Some(ZES_STRUCTURE_TYPE_MEM_PROPERTIES),
+                        )
+                    }?;
+                    // SAFETY: as above.
+                    let state: Result<ZesMemState, ZeResult> = unsafe {
+                        get_one(self.queries.zes_memory_get_state, handle, Some(ZES_STRUCTURE_TYPE_MEM_STATE))
+                    };
+                    Ok(MemoryModule {
+                        memory_type: properties.memory_type,
+                        location: properties.location,
+                        subdevice: on_subdevice(properties.on_subdevice, properties.subdevice_id),
+                        physical_size: properties.physical_size,
+                        bus_width: properties.bus_width,
+                        channels: properties.num_channels,
+                        state: state.map(|state| MemoryState {
+                            health: state.health,
+                            free: state.free,
+                            size: state.size,
+                        }),
+                    })
+                })
+                .collect())
+        }
+
+        /// `zesDeviceEnumTemperatureSensors`, the properties and the reading of each.
+        pub fn sysman_temperatures(
+            &self,
+            device: SysmanDevice,
+        ) -> Result<Vec<Result<TemperatureSensor, ZeResult>>, ZeResult> {
+            // SAFETY: `device` came from zesDeviceGet.
+            let handles =
+                unsafe { enumerate_with(self.queries.zes_device_enum_temperature_sensors, device.0) }?;
+            Ok(handles
+                .into_iter()
+                .map(|handle| {
+                    // SAFETY: the struct is plain data with a leading stype; `handle` came from the
+                    // enumeration above.
+                    let properties: ZesTempProperties = unsafe {
+                        get_one(
+                            self.queries.zes_temperature_get_properties,
+                            handle,
+                            Some(ZES_STRUCTURE_TYPE_TEMP_PROPERTIES),
+                        )
+                    }?;
+                    // SAFETY: `f64` is plain data; `handle` came from the enumeration above.
+                    let current = unsafe { get_one(self.queries.zes_temperature_get_state, handle, None) };
+                    Ok(TemperatureSensor {
+                        sensor: properties.sensor_type,
+                        subdevice: on_subdevice(properties.on_subdevice, properties.subdevice_id),
+                        max: properties.max_temperature,
+                        current,
+                    })
+                })
+                .collect())
         }
     }
 }
