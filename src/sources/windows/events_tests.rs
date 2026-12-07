@@ -50,9 +50,10 @@ fn brackets_balance() {
 fn channel_script_uses_the_window_and_no_double_quotes() {
     let script = graphics_channels_script(86_400_000);
     assert!(script.starts_with("$start = (Get-Date).AddMilliseconds(-86400000); "), "{script}");
-    assert!(script.contains("-match 'dxgkrnl|dwm|livedump|display'"), "{script}");
+    assert!(script.contains("-match 'dxgkrnl|dwm|livedump|display|intel-gfx'"), "{script}");
     assert!(script.contains("-MaxEvents 200"), "{script}");
     assert!(script.contains("-replace '\\s+', ' '"), "{script}");
+    assert!(script.contains("else { '== ' + $name + ' == (no events in the window)' }"), "{script}");
     assert!(!script.contains('"'), "{script}");
     assert!(!script.ends_with('\\'));
     assert_eq!(script.matches('{').count(), script.matches('}').count(), "{script}");

@@ -37,19 +37,22 @@ const MAX_SCRIPT_WINDOW_MS: u64 = 315_360_000_000;
 
 /// The PowerShell script that reads the last `window_ms` milliseconds (at most 200 events per
 /// channel) of every enabled event channel whose name mentions DxgKrnl, the Desktop Window
-/// Manager, live kernel dumps or the display, one line per event. The channel names are found on
-/// the machine rather than assumed. Only single quotes are used.
+/// Manager, live kernel dumps, the display or the Intel graphics driver, one line per event; a
+/// channel without events in the window is named with `(no events in the window)`, so the file
+/// shows which channels exist. The channel names are found on the machine rather than assumed. Only
+/// single quotes are used.
 pub fn graphics_channels_script(window_ms: u64) -> String {
     let window_ms = window_ms.min(MAX_SCRIPT_WINDOW_MS);
     format!(
         "$start = (Get-Date).AddMilliseconds(-{window_ms}); \
 Get-WinEvent -ListLog * -ErrorAction SilentlyContinue | \
-Where-Object {{ $_.IsEnabled -and $_.LogName -match 'dxgkrnl|dwm|livedump|display' }} | \
+Where-Object {{ $_.IsEnabled -and $_.LogName -match 'dxgkrnl|dwm|livedump|display|intel-gfx' }} | \
 ForEach-Object {{ $name = $_.LogName; \
 $events = Get-WinEvent -FilterHashtable @{{LogName=$name; StartTime=$start}} -MaxEvents 200 -ErrorAction SilentlyContinue; \
 if ($events) {{ '== ' + $name + ' =='; \
 $events | ForEach-Object {{ $_.TimeCreated.ToString('o') + ' ' + $_.Id + ' ' + $_.LevelDisplayName + ' ' + \
-$_.ProviderName + ': ' + ($_.Message -replace '\\s+', ' ') }} }} }}"
+$_.ProviderName + ': ' + ($_.Message -replace '\\s+', ' ') }} }} \
+else {{ '== ' + $name + ' == (no events in the window)' }} }}"
     )
 }
 

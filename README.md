@@ -724,7 +724,7 @@ Notes on the Linux table:
 | default | - | `kernel/localdumps-registry.txt` | where and how user-mode crash dumps are written |
 | minimal | - | `kernel/system-events.txt` | display, power and hardware-error events from the System log |
 | default | - | `kernel/application-events.txt` | application crash and error-reporting events |
-| default | - | `kernel/graphics-channel-events.txt` | events of the DxgKrnl, window manager and live dump channels found on this machine |
+| default | - | `kernel/graphics-channel-events.txt` | events of the DxgKrnl, window manager, live dump and Intel graphics channels found on this machine |
 | default | - | `kernel/etw-providers.txt` | registered tracing providers of Intel graphics, DxgKrnl and display components |
 | full | - | `kernel/` (`System.evtx`) | the System event log as a binary .evtx export |
 | default | - | `kernel/setupapi.dev.log` | device and driver installation log |
@@ -777,6 +777,10 @@ Notes on the Windows table:
   guard group of their own with a 20 s limit. `tools/ocloc-version.txt` has the same
   `ocloc --version` and `ocloc query` report as the top of `system/gpu-runtime.txt` on Linux (50 s
   limit); the ocloc of oneAPI 2025.1 rejects `--version`, so there the queries carry the release.
+- `kernel/graphics-channel-events.txt` reads the enabled channels whose name mentions DxgKrnl, the
+  window manager, live dumps, the display or the Intel graphics driver (`Intel-GFX-Info/*`),
+  as found on the machine. A channel without events in the `--since` window is listed with
+  `(no events in the window)`.
 - `system/gpu-counters.txt` names the processes using the GPU, `dumps/user-crashdumps.txt` lists
   executable names and `packages/intel-software.txt` installed Intel products; user paths and host
   names in them are redacted.

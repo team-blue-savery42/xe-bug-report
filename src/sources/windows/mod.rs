@@ -363,7 +363,7 @@ DeviceName,DriverVersion,DriverDate,InfName,DeviceID,Manufacturer,IsSigned,Signe
         &events::graphics_channels_script(window_ms),
         Profile::Default,
         TIMEOUT_60S,
-        "events of the DxgKrnl, window manager and live dump channels found on this machine",
+        "events of the DxgKrnl, window manager, live dump and Intel graphics channels found on this machine",
     ));
     sources.push(
         command(
