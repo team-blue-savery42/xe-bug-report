@@ -61,6 +61,26 @@ fn the_counter_script_names_the_gpu_counter_sets_and_hides_the_machine_name() {
 }
 
 #[test]
+fn the_counter_script_falls_back_to_the_language_independent_wmi_classes() {
+    let fallback = GPU_COUNTERS.split("else {").nth(1).expect("the fallback branch");
+    assert!(fallback.contains("Win32_PerfFormattedData_GPUPerformanceCounters_"));
+    for name in [
+        "'GPUEngine'",
+        "'GPUAdapterMemory'",
+        "'GPUProcessMemory'",
+        "'UtilizationPercentage'",
+        "'DedicatedUsage'",
+    ] {
+        assert!(fallback.contains(name), "{name}");
+    }
+    // Two readings a second apart, since a formatted utilisation needs a previous one.
+    assert!(fallback.contains("Start-Sleep -Seconds 1"));
+    // Process ids are gathered in both branches before the process names are printed.
+    assert_eq!(GPU_COUNTERS.matches(r"'pid_(\d+)_'").count(), 2);
+    assert!(GPU_COUNTERS.starts_with("$pids = @{}; "));
+}
+
+#[test]
 fn the_link_script_reads_the_link_properties_and_the_memory_ranges() {
     for key in [
         "DEVPKEY_PciDevice_CurrentLinkSpeed",

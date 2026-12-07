@@ -762,8 +762,12 @@ Notes on the Windows table:
   runtime's own debug-key list (bare or with a `NEO_OCL_`, `NEO_L0_` or `NEO_` prefix); values are
   cut at 512 characters and nothing else in the environment is recorded.
 - `system/isolation.txt`: `Win32_DeviceGuard` answers only in an elevated prompt; the file says so
-  when it is empty. `system/gpu-counters.txt` uses localised counter names and works on English
-  Windows only.
+  when it is empty.
+- `system/gpu-counters.txt` reads the counters by their English paths. `Get-Counter` takes paths in
+  the display language, so on a localised Windows that finds nothing; the file then says so and
+  reads the same counters from the WMI performance classes
+  (`Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine`, `..._GPUAdapterMemory`,
+  `..._GPUProcessMemory`), whose names do not depend on the language, twice a second apart.
 - `devices/pcie-link.txt` describes every present Intel PCI display adapter: the current and
   maximum link speed (`2.5` to `64 GT/s`) and width from the PnP device properties, the dedicated
   memory the driver reports (`HardwareInformation.qwMemorySize`) and the memory ranges Windows

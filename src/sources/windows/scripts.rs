@@ -64,18 +64,38 @@ pub const UMD_VERSIONS: &str = concat!(
 /// One sample (two readings a second apart, the second used) of the GPU engine utilisation and
 /// GPU memory counters, only the non-zero ones, with the machine name left out of the counter
 /// paths, then the names of the processes that appear in the instance names.
+///
+/// `Get-Counter` takes counter paths in the display language, so the English paths find nothing
+/// on a localised Windows. The GPU counter sets are not in the `Perflib` name index (they come
+/// from a manifest-based provider), so they cannot be translated through it; instead the same
+/// counters are read from their WMI performance classes, whose class and property names do not
+/// depend on the language. The classes are read twice, a second apart, because a formatted
+/// utilisation needs two readings.
 pub const GPU_COUNTERS: &str = concat!(
+    r"$pids = @{}; ",
     r"$c = Get-Counter -Counter '\GPU Engine(*)\Utilization Percentage', '\GPU Adapter Memory(*)\Dedicated Usage', ",
     r"'\GPU Adapter Memory(*)\Shared Usage', '\GPU Process Memory(*)\Dedicated Usage', ",
     r"'\GPU Process Memory(*)\Shared Usage' -SampleInterval 1 -MaxSamples 2 -ErrorAction SilentlyContinue; ",
-    r"if ($null -eq $c) { 'the GPU performance counters are not available' } else { ",
-    r"$pids = @{}; ",
+    r"if ($null -ne $c) { ",
     r"@($c)[-1].CounterSamples | Where-Object { $_.CookedValue -gt 0 } | ForEach-Object { ",
     r"($_.Path -replace '^\\\\[^\\]+', '') + ' = ' + [math]::Round($_.CookedValue, 2); ",
-    r"if ($_.InstanceName -match 'pid_(\d+)_') { $pids[[int]$Matches[1]] = 1 } }; ",
+    r"if ($_.InstanceName -match 'pid_(\d+)_') { $pids[[int]$Matches[1]] = 1 } } } ",
+    r"else { 'the English GPU counter paths found nothing (a localised Windows, or no GPU counters); ",
+    r"reading the WMI performance classes instead'; ",
+    r"$props = [ordered]@{ 'GPUEngine' = @('UtilizationPercentage'); ",
+    r"'GPUAdapterMemory' = @('DedicatedUsage', 'SharedUsage'); 'GPUProcessMemory' = @('DedicatedUsage', 'SharedUsage') }; ",
+    r"foreach ($k in $props.Keys) { ",
+    r"$null = Get-CimInstance -ClassName ('Win32_PerfFormattedData_GPUPerformanceCounters_' + $k) -ErrorAction SilentlyContinue }; ",
+    r"Start-Sleep -Seconds 1; ",
+    r"foreach ($k in $props.Keys) { ",
+    r"$rows = Get-CimInstance -ClassName ('Win32_PerfFormattedData_GPUPerformanceCounters_' + $k) -ErrorAction SilentlyContinue; ",
+    r"if ($null -eq $rows) { 'Win32_PerfFormattedData_GPUPerformanceCounters_' + $k + ': not available'; continue }; ",
+    r"foreach ($r in $rows) { foreach ($p in $props[$k]) { $v = [double]$r.$p; ",
+    r"if ($v -gt 0) { $k + '(' + $r.Name + ')/' + $p + ' = ' + [math]::Round($v, 2); ",
+    r"if ($r.Name -match 'pid_(\d+)_') { $pids[[int]$Matches[1]] = 1 } } } } } }; ",
     r"if ($pids.Count -gt 0) { '== processes =='; ",
     r"Get-Process -Id ([int[]]@($pids.Keys)) -ErrorAction SilentlyContinue | ForEach-Object { ",
-    r"'pid ' + $_.Id + ' ' + $_.ProcessName } } }"
+    r"'pid ' + $_.Id + ' ' + $_.ProcessName } }"
 );
 
 /// The PCI Express link and the memory ranges of every present Intel PCI display adapter.
