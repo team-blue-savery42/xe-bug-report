@@ -24,7 +24,7 @@ impl Reader for FsReader {
             Ok(mut data) => {
                 let truncated = data.len() as u64 > max.get();
                 data.truncate(max.get() as usize);
-                ReadResult { outcome: ReadOutcome::Read, data, truncated, error: String::new() }
+                ReadResult { outcome: ReadOutcome::Read, data, truncated, ..ReadResult::default() }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 ReadResult { outcome: ReadOutcome::Missing, ..Default::default() }

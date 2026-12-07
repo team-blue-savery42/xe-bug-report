@@ -102,8 +102,7 @@ fn secure_boot_is_read_from_the_value_byte() {
     let efi = |bytes: &[u8]| ReadResult {
         outcome: ReadOutcome::Read,
         data: bytes.to_vec(),
-        truncated: false,
-        error: String::new(),
+        ..ReadResult::default()
     };
     assert_eq!(efi_flag(&efi(&[6, 0, 0, 0, 1])), "enabled");
     assert_eq!(efi_flag(&efi(&[6, 0, 0, 0, 0])), "disabled");

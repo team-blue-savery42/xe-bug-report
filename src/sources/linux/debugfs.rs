@@ -67,7 +67,8 @@ pub fn read_head(reader: &dyn Reader, path: &Path, cap: Bytes) -> ReadResult {
 }
 
 /// Maps a bounded read to the artifact it yields: Collected or Truncated (size cap) for data,
-/// Skipped (`needs root`) for a denial, Failed for any other error; None when the file is absent.
+/// Skipped (`needs root`) for a denial or for ENODEV (a driver file for hardware the device does
+/// not have), Failed for any other error; None when the file is absent.
 pub fn from_read(rel_path: String, read: ReadResult) -> Option<Produced> {
     match read.outcome {
         ReadOutcome::Read => {
@@ -80,6 +81,10 @@ pub fn from_read(rel_path: String, read: ReadResult) -> Option<Produced> {
         }
         ReadOutcome::Denied => Some(skipped(rel_path, needs_text(Gate::Root))),
         ReadOutcome::Missing => None,
+        // The driver has the file but not the hardware it describes; nothing failed.
+        ReadOutcome::Failed if read.os_error == Some(crate::sys::unix::ENODEV) => {
+            Some(skipped(rel_path, "not supported by this device (ENODEV)"))
+        }
         ReadOutcome::Failed => {
             let mut out = skipped(rel_path, read.error);
             out.status = Status::Failed;
