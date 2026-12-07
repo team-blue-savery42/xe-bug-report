@@ -23,6 +23,7 @@ devices/gpu-preference-registry.txt
 devices/intel-igfx-registry-machine.txt
 devices/intel-igfx-registry-user.txt
 devices/khronos-icd.txt
+devices/pcie-link.txt
 kernel/graphicsdrivers-registry.txt
 kernel/crashcontrol-registry.txt
 kernel/localdumps-registry.txt

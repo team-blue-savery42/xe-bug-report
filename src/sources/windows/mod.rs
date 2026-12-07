@@ -246,6 +246,13 @@ DeviceName,DriverVersion,DriverDate,InfName,DeviceID,Manufacturer,IsSigned,Signe
         TIMEOUT_30S,
         "OpenCL and Vulkan drivers and layers the loaders find, with library versions",
     ));
+    sources.push(powershell(
+        "devices/pcie-link.txt",
+        scripts::PCIE_LINK,
+        Profile::Default,
+        TIMEOUT_60S,
+        "PCIe link speed and width, dedicated memory and BAR ranges: whether Resizable BAR is active",
+    ));
 
     // kernel/
     sources.push(command(

@@ -78,6 +78,74 @@ pub const GPU_COUNTERS: &str = concat!(
     r"'pid ' + $_.Id + ' ' + $_.ProcessName } } }"
 );
 
+/// The PCI Express link and the memory ranges of every present Intel PCI display adapter.
+///
+/// The script writes the current and maximum link speed and width from the PnP device properties,
+/// the dedicated memory size the driver reports (`HardwareInformation.qwMemorySize` of the
+/// adapter's class key) and the memory ranges Windows assigned to the device, largest first, with
+/// a line on whether a range covers the whole dedicated memory (Resizable BAR active). Speeds are
+/// the `DEVPKEY_PciDevice_*LinkSpeed` codes 1 to 6 (2.5 to 64 GT/s); widths are lane counts.
+///
+/// The ranges are the memory descriptors (`CmResourceTypeMemory` and `CmResourceTypeMemoryLarge`)
+/// of the device's translated resource list under `HKLM\HARDWARE\RESOURCEMAP`, read with
+/// `reg query` because .NET returns nothing for a `REG_RESOURCE_LIST` value. WMI
+/// (`Win32_PnPAllocatedResource`) leaves out large memory descriptors, so a 32 GiB BAR is missing
+/// there. A discrete Arc GPU sits behind a PCIe switch on its own card; Windows reports the link
+/// from that switch to the GPU (2.5 GT/s x1) and no link for the switch ports, so the script says
+/// so instead of letting the endpoint link pass for the slot link.
+pub const PCIE_LINK: &str = concat!(
+    r"$gts = @{1='2.5 GT/s'; 2='5 GT/s'; 3='8 GT/s'; 4='16 GT/s'; 5='32 GT/s'; 6='64 GT/s'}; ",
+    r"function Prop($id, $key) { (Get-PnpDeviceProperty -InstanceId $id -KeyName $key -ErrorAction SilentlyContinue).Data }; ",
+    r"function Speed($v) { if ($null -eq $v) { 'unknown' } elseif ($gts.ContainsKey([int]$v)) { $gts[[int]$v] } ",
+    r"else { 'code ' + $v } }; ",
+    r"function Size($b) { if ($b -ge 1GB) { [string][math]::Round($b / 1GB, 2) + ' GiB' } ",
+    r"else { [string][math]::Round($b / 1MB, 2) + ' MiB' } }; ",
+    r"function Ranges($id) { $pdo = Prop $id 'DEVPKEY_Device_PDOName'; if (-not $pdo) { return }; ",
+    r"$line = reg query 'HKLM\HARDWARE\RESOURCEMAP\PnP Manager\PnpManager' /v ($pdo + '.Translated') 2>$null | ",
+    r"Where-Object { $_ -match 'REG_RESOURCE_LIST' } | Select-Object -First 1; ",
+    r"if (-not ($line -match 'REG_RESOURCE_LIST\s+([0-9A-Fa-f]+)')) { return }; $hex = $Matches[1]; ",
+    r"$b = New-Object byte[] ($hex.Length / 2); ",
+    r"for ($i = 0; $i -lt $b.Length; $i++) { $b[$i] = [Convert]::ToByte($hex.Substring($i * 2, 2), 16) }; ",
+    r"try { $o = 4; $lists = [BitConverter]::ToUInt32($b, 0); ",
+    r"for ($l = 0; $l -lt $lists; $l++) { $n = [BitConverter]::ToUInt32($b, $o + 12); $o += 16; ",
+    r"for ($i = 0; $i -lt $n; $i++) { $d = $o; $o += 20; $t = $b[$d]; ",
+    r"if ($t -ne 3 -and $t -ne 7) { continue }; ",
+    r"$f = [BitConverter]::ToUInt16($b, $d + 2); $start = [BitConverter]::ToUInt64($b, $d + 4); ",
+    r"$len = [uint64][BitConverter]::ToUInt32($b, $d + 12); ",
+    r"if ($t -eq 7) { if ($f -band 0x200) { $len = [uint64]($len * 256) } elseif ($f -band 0x400) { $len = [uint64]($len * 65536) } ",
+    r"elseif ($f -band 0x800) { $len = [uint64]($len * 4294967296) } }; ",
+    r"if ($len -gt 0) { [pscustomobject]@{ Start = $start; End = [uint64]($start + $len - 1); Bytes = [double]$len } } } } } ",
+    r"catch { } }; ",
+    r"$found = 0; ",
+    r"Get-PnpDevice -Class Display -PresentOnly -ErrorAction SilentlyContinue | ",
+    r"Where-Object { $_.InstanceId -like 'PCI\VEN_8086*' } | ForEach-Object { ",
+    r"$found++; $id = $_.InstanceId; ",
+    r"'== ' + $_.FriendlyName + ' (' + $id + ') =='; ",
+    r"$bus = Prop $id 'DEVPKEY_Device_BusNumber'; ",
+    r"'bus number: ' + $bus; ",
+    r"'link: current ' + (Speed (Prop $id 'DEVPKEY_PciDevice_CurrentLinkSpeed')) + ' x' + ",
+    r"(Prop $id 'DEVPKEY_PciDevice_CurrentLinkWidth') + ', maximum ' + (Speed (Prop $id 'DEVPKEY_PciDevice_MaxLinkSpeed')) + ",
+    r"' x' + (Prop $id 'DEVPKEY_PciDevice_MaxLinkWidth'); ",
+    r"$parent = Prop $id 'DEVPKEY_Device_Parent'; ",
+    r"if ($parent -like 'PCI\VEN_8086*' -and (Prop $parent 'DEVPKEY_PciDevice_DeviceType') -eq 10) { ",
+    r"'link note: the GPU is behind the PCIe switch on its card (' + $parent + '); the link above is from that switch ",
+    r"to the GPU, not the slot link, which Windows does not report' }; ",
+    r"$drv = Prop $id 'DEVPKEY_Device_Driver'; $vram = $null; ",
+    r"if ($drv) { $vram = (Get-ItemProperty -Path ('HKLM:\SYSTEM\CurrentControlSet\Control\Class\' + $drv) ",
+    r"-ErrorAction SilentlyContinue).'HardwareInformation.qwMemorySize' }; ",
+    r"if ($vram) { 'dedicated memory: ' + $vram + ' bytes (' + (Size ([double]$vram)) + ')' } ",
+    r"else { 'dedicated memory: not reported' }; ",
+    r"$ranges = @(Ranges $id | Sort-Object Bytes -Descending); ",
+    r"if ($ranges.Count -eq 0) { 'memory ranges: none reported' } else { 'memory ranges:'; ",
+    r"foreach ($r in $ranges) { '  0x' + $r.Start.ToString('x') + '-0x' + $r.End.ToString('x') + ' ' + (Size $r.Bytes) } }; ",
+    r"if ($bus -eq 0) { 'resizable BAR: not applicable (integrated GPU on bus 0)' } ",
+    r"elseif (-not $vram -or $ranges.Count -eq 0) { 'resizable BAR: unknown (dedicated memory or ranges not reported)' } ",
+    r"elseif ($ranges[0].Bytes -ge [double]$vram) { 'resizable BAR: active (a range covers all dedicated memory)' } ",
+    r"else { 'resizable BAR: not active (the largest range, ' + (Size $ranges[0].Bytes) + ', is smaller than dedicated memory)' }; ",
+    r"'' }; ",
+    r"if ($found -eq 0) { 'no present Intel PCI display adapter' }"
+);
+
 /// Intel packages installed for the current user (Appx name and version) and Intel entries in the
 /// installed-programs registry (name and version only).
 pub const INTEL_SOFTWARE: &str = concat!(

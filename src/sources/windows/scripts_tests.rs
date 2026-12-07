@@ -11,6 +11,7 @@ const ALL: &[(&str, &str)] = &[
     ("INTEL_SOFTWARE", INTEL_SOFTWARE),
     ("MONITORS", MONITORS),
     ("ISOLATION", ISOLATION),
+    ("PCIE_LINK", PCIE_LINK),
 ];
 
 #[test]
@@ -57,6 +58,41 @@ fn the_counter_script_names_the_gpu_counter_sets_and_hides_the_machine_name() {
     }
     assert!(GPU_COUNTERS.contains(r"-replace '^\\\\[^\\]+', ''"));
     assert!(GPU_COUNTERS.contains("-SampleInterval 1 -MaxSamples 2"));
+}
+
+#[test]
+fn the_link_script_reads_the_link_properties_and_the_memory_ranges() {
+    for key in [
+        "DEVPKEY_PciDevice_CurrentLinkSpeed",
+        "DEVPKEY_PciDevice_CurrentLinkWidth",
+        "DEVPKEY_PciDevice_MaxLinkSpeed",
+        "DEVPKEY_PciDevice_MaxLinkWidth",
+        "DEVPKEY_Device_Driver",
+        "DEVPKEY_Device_BusNumber",
+    ] {
+        assert!(PCIE_LINK.contains(&format!("'{key}'")), "{key}");
+    }
+    // WMI leaves out large memory descriptors (a 32 GiB BAR); the resource map has them.
+    assert!(!PCIE_LINK.contains("Win32_PnPAllocatedResource"));
+    assert!(PCIE_LINK.contains(r"'HKLM\HARDWARE\RESOURCEMAP\PnP Manager\PnpManager'"));
+    assert!(PCIE_LINK.contains("($pdo + '.Translated')"));
+    assert!(PCIE_LINK.contains("if ($t -ne 3 -and $t -ne 7) { continue }"));
+    for (flag, factor) in [("0x200", "256"), ("0x400", "65536"), ("0x800", "4294967296")] {
+        assert!(
+            PCIE_LINK.contains(&format!("($f -band {flag}) {{ $len = [uint64]($len * {factor}) }}")),
+            "{flag}"
+        );
+    }
+    assert!(PCIE_LINK.contains("'DEVPKEY_PciDevice_DeviceType') -eq 10"));
+    assert!(PCIE_LINK.contains("not the slot link, which Windows does not report"));
+    assert!(PCIE_LINK.contains("'HardwareInformation.qwMemorySize'"));
+    assert!(PCIE_LINK.contains(r"$_.InstanceId -like 'PCI\VEN_8086*'"));
+    for (code, speed) in [(1, "2.5"), (2, "5"), (3, "8"), (4, "16"), (5, "32"), (6, "64")] {
+        assert!(PCIE_LINK.contains(&format!("{code}='{speed} GT/s'")), "{code}");
+    }
+    for verdict in ["resizable BAR: active", "resizable BAR: not active", "resizable BAR: not applicable"] {
+        assert!(PCIE_LINK.contains(verdict), "{verdict}");
+    }
 }
 
 #[test]
