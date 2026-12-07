@@ -16,7 +16,7 @@ use crate::sys::unix::monotonic_now;
 use crate::units::Bytes;
 
 use super::debugfs::{collected, needs_text, skipped};
-use super::extract::extract_kernel_log;
+use super::extract::{Scope, extract_kernel_log};
 use super::text::{
     JournalVerdict, classify_journal, describe_window, format_kmsg_record, journal_argv, kmsg_timestamp,
 };
@@ -137,14 +137,20 @@ pub fn journal_skip_reason(outcome: &ChildOutcome, timeout: Duration) -> String 
 ///
 /// Returns one artifact: Collected (a window without messages gives a one-line note), Truncated
 /// (journal output capped, or kern.log tail only) or Skipped with the reason.
-pub fn kernel_log(reader: &dyn Reader, rel_path: &str, boot: Boot, since: Option<Duration>) -> Vec<Produced> {
+pub fn kernel_log(
+    reader: &dyn Reader,
+    rel_path: &str,
+    boot: Boot,
+    since: Option<Duration>,
+    scope: &Scope,
+) -> Vec<Produced> {
     let argv = journal_argv(since, boot == Boot::Previous);
     let journal = run_child(&argv, journal_timeout(since), JOURNAL_MAX_OUTPUT);
     let now = monotonic_now();
     let mut out = kernel_log_with(reader, rel_path, boot, since, &argv, &journal, now, &|not_before| {
         read_kmsg(Path::new(KMSG_PATH), not_before)
     });
-    out.extend(extract_artifact(&out, rel_path));
+    out.extend(extract_artifact(&out, rel_path, scope));
     out
 }
 
@@ -156,7 +162,8 @@ pub fn extract_path(rel_path: &str) -> String {
 
 /// The extract of the log in `produced` (see [`extract_kernel_log`]); None when the log was not
 /// collected or holds only the note of an empty time window.
-pub fn extract_artifact(produced: &[Produced], rel_path: &str) -> Option<Produced> {
+#[must_use]
+pub fn extract_artifact(produced: &[Produced], rel_path: &str, scope: &Scope) -> Option<Produced> {
     let log = produced.iter().find(|p| p.rel_path == rel_path)?;
     if !matches!(log.status, Status::Collected | Status::Truncated)
         || log.data.is_empty()
@@ -164,8 +171,12 @@ pub fn extract_artifact(produced: &[Produced], rel_path: &str) -> Option<Produce
     {
         return None;
     }
-    let text =
-        extract_kernel_log(&String::from_utf8_lossy(&log.data), rel_path, log.status == Status::Truncated);
+    let text = extract_kernel_log(
+        &String::from_utf8_lossy(&log.data),
+        rel_path,
+        log.status == Status::Truncated,
+        scope,
+    );
     Some(collected(extract_path(rel_path), text, format!("derived from {rel_path}")))
 }
 

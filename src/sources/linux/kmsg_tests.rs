@@ -289,13 +289,15 @@ fn the_extract_sits_next_to_its_log() {
     assert_eq!(extract_path("kernel/kmsg.txt"), "kernel/kmsg-extract.txt");
     assert_eq!(extract_path("kernel/kmsg-prev-boot.txt"), "kernel/kmsg-prev-boot-extract.txt");
     let log = [log_artifact(Status::Collected, "[1.0] xe: *ERROR* boom\n")];
-    let extract = extract_artifact(&log, "kernel/kmsg.txt").unwrap();
+    let extract = extract_artifact(&log, "kernel/kmsg.txt", &Scope::default()).unwrap();
     assert_eq!(extract.rel_path, "kernel/kmsg-extract.txt");
     assert_eq!(extract.status, Status::Collected);
     assert_eq!(extract.via, "derived from kernel/kmsg.txt");
     assert!(String::from_utf8_lossy(&extract.data).contains("*ERROR* boom"));
     let cut = [log_artifact(Status::Truncated, "[1.0] xe: *ERROR* boom\n")];
-    let text = String::from_utf8_lossy(&extract_artifact(&cut, "kernel/kmsg.txt").unwrap().data).into_owned();
+    let text =
+        String::from_utf8_lossy(&extract_artifact(&cut, "kernel/kmsg.txt", &Scope::default()).unwrap().data)
+            .into_owned();
     assert!(text.contains("cut at its size limit"));
 }
 
@@ -306,7 +308,7 @@ fn no_extract_without_a_log_to_derive_it_from() {
         log_artifact(Status::Collected, ""),
         log_artifact(Status::Collected, "no kernel messages in the last 30 minutes\n"),
     ] {
-        assert!(extract_artifact(&[log], "kernel/kmsg.txt").is_none());
+        assert!(extract_artifact(&[log], "kernel/kmsg.txt", &Scope::default()).is_none());
     }
-    assert!(extract_artifact(&[], "kernel/kmsg.txt").is_none());
+    assert!(extract_artifact(&[], "kernel/kmsg.txt", &Scope::default()).is_none());
 }

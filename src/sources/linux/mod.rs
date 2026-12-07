@@ -383,6 +383,16 @@ fn ldconfig_argv() -> Vec<String> {
     vec![sbin_tool("ldconfig"), "-p".to_owned()]
 }
 
+/// The PCI addresses of the selected GPUs and of every bridge above them, for the kernel log extract.
+fn gpu_and_bridge_addresses(options: &SourceOptions) -> Vec<String> {
+    let mut out = Vec::new();
+    for device in &options.devices {
+        out.push(device.bdf.to_string());
+        out.extend(upstream_bridges(&device.os_path).into_iter().map(|bridge| bridge.to_string()));
+    }
+    out
+}
+
 /// The kernel sources: kernel logs, driver versions, firmware and module parameters.
 fn kernel_sources(options: &SourceOptions) -> Vec<Source> {
     let mut out = Vec::new();
@@ -401,10 +411,11 @@ fn kernel_sources(options: &SourceOptions) -> Vec<Source> {
         };
         let since = options.since;
         let path = rel_path.to_owned();
+        let scope = extract::Scope::new(&gpu_and_bridge_addresses(options));
         out.push(
             builtin(
                 rel_path,
-                move |reader| kernel_log(reader, &path, boot, since),
+                move |reader| kernel_log(reader, &path, boot, since, &scope),
                 if previous { Profile::Default } else { Profile::Minimal },
                 why,
             )

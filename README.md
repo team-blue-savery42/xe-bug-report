@@ -472,8 +472,13 @@ Notes on the Linux table:
 - `kernel/kmsg-extract.txt` (and `kernel/kmsg-prev-boot-extract.txt`) are written next to the kernel
   logs from the same text: the GuC, HuC, DMC and GSC firmware lines, then the first 200 and the last
   200 lines that report an error, warning, hang, reset, IOMMU or PCIe error, or a SIGID, each with two
-  lines of context. Read these first; a noisy boot cannot push the first error out of them. They are
-  entries of the kernel log sources and have no row of their own in `--list`.
+  lines of context. Only lines of the GPU stack count: lines of the `xe` and `i915` drivers, DRM, the
+  GPU firmware, the GPU's management engine and telemetry parts, or lines that name the PCI address
+  of a selected GPU or of a bridge above it. Firmware loads and warnings of other devices (Wi-Fi,
+  Bluetooth, the keyboard controller) are left out; oopses, call traces, hung tasks, machine checks
+  and IOMMU faults are kept for any device, since a GPU hang often surfaces there first. Read these
+  first; a noisy boot cannot push the first error out of them. They are entries of the kernel log
+  sources and have no row of their own in `--list`.
 - `system/dmi-serials/` is an identifying source: it holds platform serial numbers and is skipped
   while redacting; use `--no-redact` to collect it.
 - `xpu-smi/<dev>/discovery.json` needs `root`: without it `xpu-smi` cannot read the DMI tables and
