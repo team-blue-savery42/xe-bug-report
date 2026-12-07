@@ -712,7 +712,10 @@ Notes on the Linux table:
   found (`copy engine: queue group <n>`, or `none` when no group copies without computing) and the
   same three fill calls on it, marked `(copy)`, and a verdict; the first `result:` line sums them
   up. The copy engine is not tried when the compute fill did not complete or the device status
-  was not `ZE_RESULT_SUCCESS`.
+  was not `ZE_RESULT_SUCCESS`. When every fill completed, the child ends through the normal exit,
+  so the compute runtime stops the batches it keeps on each engine; ended without its exit
+  handlers, those batches fault when the kernel removes the address space. When a fill is still
+  pending, the child skips the exit handlers, which could wait for the GPU.
 - `system/iomem` needs `sys_admin`: without it the kernel prints every address as zero, so the
   file would say nothing. `system/cpuinfo` prints one block per kind of CPU with the processors
   that share it, not one per logical CPU. `system/env.txt` records where the diagnostic tools
