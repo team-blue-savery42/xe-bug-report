@@ -217,6 +217,7 @@ fn the_environment_builtin_filters_by_name() {
                 || key == "LD_PRELOAD"
                 || key == "LD_LIBRARY_PATH"
                 || key == "container"
+                || ["DISPLAY", "MKLROOT", "TBBROOT"].contains(&key)
                 || key.contains('_'),
             "{key}"
         );

@@ -45,12 +45,30 @@ const ENV_PREFIXES: &[&str] = &[
     "ONEVPL_",
     "OPENCL_",
     "CL_",
+    "LIBOMPTARGET_",
+    "CCL_",
+    "I_MPI_",
+    "ONEDNN_",
+    "DNNL_",
+    "PTI_",
 ];
 /// Variables recorded by exact name (compared in upper case). `NEOReadDebugKeys` does not start
 /// with `NEO_`; it switches the compute runtime's debug keys on. `PATH` decides which loader
 /// libraries (`OpenCL.dll`, `vulkan-1.dll`, `ze_loader.dll`) a process finds first.
-const ENV_EXACT: &[&str] =
-    &["NEOREADDEBUGKEYS", "PATH", "LANG", "LC_ALL", "CONTAINER", "PROCESSOR_ARCHITECTURE"];
+const ENV_EXACT: &[&str] = &[
+    "NEOREADDEBUGKEYS",
+    "PATH",
+    "LANG",
+    "LC_ALL",
+    "CONTAINER",
+    "PROCESSOR_ARCHITECTURE",
+    "OMP_TARGET_OFFLOAD",
+    "FI_PROVIDER",
+    "SETVARS_COMPLETED",
+    "CMPLR_ROOT",
+    "MKLROOT",
+    "TBBROOT",
+];
 
 /// The variable that makes the compute runtime read its debug keys.
 const DEBUG_KEYS_SWITCH: &str = "NEOREADDEBUGKEYS";

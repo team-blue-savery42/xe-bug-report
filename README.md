@@ -633,9 +633,14 @@ Notes on the Linux table:
   that share it, not one per logical CPU. `system/env.txt` records where the diagnostic tools
   resolve instead of copying `PATH`. It keeps a variable only when its prefix is one of the GPU
   runtime ones and its name is not that of a credential, account, licence or network location; a
-  path-valued variable (`*_DIR`, `*_PATH`, `*_FILES`, `LD_LIBRARY_PATH`) is shown only when every
-  entry is in a system directory, else as `<path>`. With `NEOReadDebugKeys` set, the variables
-  named in the compute runtime's list of debug keys are recorded too, and no others.
+  path-valued variable (`*_DIR`, `*_PATH`, `*_FILES`, `*ROOT`, `LD_LIBRARY_PATH`) is shown only when
+  every entry is in a system directory, else as `<path>`. The prefixes include OpenMP offload
+  (`LIBOMPTARGET_`, and `OMP_TARGET_OFFLOAD`), oneCCL and MPI (`CCL_`, `I_MPI_`, and `FI_PROVIDER`),
+  oneDNN (`ONEDNN_`, `DNNL_`) and the profiling interface (`PTI_`); `SETVARS_COMPLETED`, `CMPLR_ROOT`,
+  `MKLROOT` and `TBBROOT` show whether and from where the oneAPI environment was sourced.
+  `DISPLAY` and `WAYLAND_DISPLAY` are written as `(set)` only, since a value can name a machine.
+  With `NEOReadDebugKeys` set, the variables named in the compute runtime's list of debug keys are
+  recorded too, and no others.
 - `tools/coredumpctl.txt` lists recent user-space crashes (newest first) with the program name only,
   not the executable's directory. `system/container.txt` lists only the mounts that matter to a GPU
   stack (device nodes, firmware, loader directories, sysfs, devtmpfs, cgroup, overlay) as mount
