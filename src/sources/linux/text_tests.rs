@@ -222,6 +222,32 @@ fn environment_filter_keeps_gpu_runtime_variables_sorted() {
 }
 
 #[test]
+fn offload_and_oneapi_variables_are_recorded_and_displays_only_as_set() {
+    let env: Vec<String> = [
+        "LIBOMPTARGET_PLUGIN=level_zero",
+        "OMP_TARGET_OFFLOAD=MANDATORY",
+        "CCL_ATL_TRANSPORT=mpi",
+        "I_MPI_OFFLOAD=1",
+        "I_MPI_HYDRA_HOST_FILE=/srv/hosts",
+        "FI_PROVIDER=tcp",
+        "ONEDNN_VERBOSE=1",
+        "SETVARS_COMPLETED=1",
+        "CMPLR_ROOT=/opt/intel/oneapi/compiler/2026.1",
+        "MKLROOT=/srv/acme/mkl",
+        "DISPLAY=build-host:10.0",
+        "WAYLAND_DISPLAY=wayland-1",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    assert_eq!(
+        filter_environment(&env),
+        "CCL_ATL_TRANSPORT=mpi\nCMPLR_ROOT=/opt/intel/oneapi/compiler/2026.1\nDISPLAY=(set)\nFI_PROVIDER=tcp\n\
+         I_MPI_OFFLOAD=1\nLIBOMPTARGET_PLUGIN=level_zero\nMKLROOT=<path>\nOMP_TARGET_OFFLOAD=MANDATORY\n\
+         ONEDNN_VERBOSE=1\nSETVARS_COMPLETED=1\nWAYLAND_DISPLAY=(set)\n"
+    );
+}
+
+#[test]
 fn generic_prefixes_and_secret_looking_names_are_not_recorded() {
     let env: Vec<String> = [
         "CL_API_TOKEN=abc123",

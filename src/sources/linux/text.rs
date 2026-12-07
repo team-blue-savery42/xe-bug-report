@@ -43,6 +43,13 @@ const ENV_PREFIXES: &[&str] = &[
     "VPL_",
     "ONEVPL_",
     "OPENCL_",
+    // OpenMP offload, the oneAPI collective and MPI libraries, oneDNN and the profiling interface.
+    "LIBOMPTARGET_",
+    "CCL_",
+    "I_MPI_",
+    "ONEDNN_",
+    "DNNL_",
+    "PTI_",
 ];
 /// Environment variables recorded by exact name. `NEOReadDebugKeys` does not start with `NEO_`.
 /// The `INTEL_` names are the ones the Mesa Intel drivers read.
@@ -62,7 +69,19 @@ const ENV_EXACT: &[&str] = &[
     "INTEL_PRECISE_TRIG",
     "INTEL_BLACKHOLE_DEFAULT",
     "INTEL_COMPUTE_CLASS",
+    "OMP_TARGET_OFFLOAD",
+    "FI_PROVIDER",
+    // Set by the oneAPI `setvars.sh`: whether, and from which installation, it was sourced.
+    "SETVARS_COMPLETED",
+    "CMPLR_ROOT",
+    "MKLROOT",
+    "TBBROOT",
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
 ];
+/// Variables recorded as `(set)` only: whether a display server is reachable decides what
+/// `vulkaninfo` and `eglinfo` can show, but a value such as `host:10.0` names a machine.
+const ENV_PRESENCE_ONLY: &[&str] = &["DISPLAY", "WAYLAND_DISPLAY"];
 /// Words (lower case) in a variable name that mean it holds a credential, an account, a licence or
 /// a network location. A variable whose name has one is never recorded, whatever its prefix.
 const ENV_SECRET_WORDS: &[&str] = &[
@@ -91,7 +110,7 @@ const ENV_SECRET_WORDS: &[&str] = &[
 const ENV_PATH_ROOTS: &[&str] = &["/usr", "/opt/intel", "/etc", "/lib", "/run", "/home/", "~"];
 /// Name endings (upper case) of variables that hold file system paths.
 const ENV_PATH_SUFFIXES: &[&str] =
-    &["DIR", "DIRECTORY", "PATH", "FILE", "FILES", "FILENAME", "FILENAMES", "PRELOAD"];
+    &["DIR", "DIRECTORY", "PATH", "FILE", "FILES", "FILENAME", "FILENAMES", "PRELOAD", "ROOT"];
 /// Recorded values are cut at this many characters.
 const ENV_VALUE_MAX_CHARS: usize = 512;
 
@@ -317,6 +336,9 @@ pub fn filter_environment(environment: &[String]) -> String {
                 || (debug_keys && is_debug_key(key));
             if !wanted {
                 return None;
+            }
+            if ENV_PRESENCE_ONLY.contains(&key) {
+                return Some(format!("{key}=(set)"));
             }
             let value: String = value.chars().take(ENV_VALUE_MAX_CHARS).collect();
             let value = if is_path_variable(key) { safe_path_value(&value) } else { value };
