@@ -71,6 +71,35 @@ pub struct ChildResult {
 /// the deadline makes the result `TimedOut`, and the whole process group is killed). On Windows
 /// descendants are killed with the job object once the child itself has exited.
 pub fn run_child(argv: &[String], timeout: Duration, max_output: Bytes) -> ChildResult {
+    run_child_full(argv, None, &[], timeout, max_output)
+}
+
+/// [`run_child`] with the working directory set to `dir`: for a tool that writes files into its
+/// working directory, run in a private temporary directory.
+#[must_use]
+pub fn run_child_in(argv: &[String], dir: &Path, timeout: Duration, max_output: Bytes) -> ChildResult {
+    run_child_full(argv, Some(dir), &[], timeout, max_output)
+}
+
+/// [`run_child`] with `env` added to the child's environment.
+#[must_use]
+pub fn run_child_with_env(
+    argv: &[String],
+    env: &[(&str, &str)],
+    timeout: Duration,
+    max_output: Bytes,
+) -> ChildResult {
+    run_child_full(argv, None, env, timeout, max_output)
+}
+
+/// [`run_child`] in `dir` (the current directory when `None`) with `env` added.
+fn run_child_full(
+    argv: &[String],
+    dir: Option<&Path>,
+    env: &[(&str, &str)],
+    timeout: Duration,
+    max_output: Bytes,
+) -> ChildResult {
     let start = Instant::now();
     let deadline = deadline_after(start, timeout);
     let finish = |outcome: ChildOutcome, output: Vec<u8>, truncated: bool| ChildResult {
@@ -105,9 +134,13 @@ pub fn run_child(argv: &[String], timeout: Duration, max_output: Bytes) -> Child
     let mut cmd = std::process::Command::new(&resolved);
     cmd.args(&argv[1..])
         .env("LC_ALL", "C")
+        .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::from(writer))
         .stderr(Stdio::from(writer_for_stderr));
+    if let Some(dir) = dir {
+        cmd.current_dir(dir);
+    }
     imp::configure(&mut cmd, program);
     let spawned = cmd.spawn();
     // The Command owns the write ends; dropping it closes the parent's copies, so EOF on the read
