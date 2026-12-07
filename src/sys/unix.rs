@@ -6,6 +6,7 @@
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Duration;
 
 /// `O_NOCTTY`: opening a terminal device must not make it the controlling terminal.
@@ -27,6 +28,75 @@ pub const EIO: i32 = libc::EIO;
 pub const EPROTONOSUPPORT: i32 = libc::EPROTONOSUPPORT;
 /// `EAFNOSUPPORT`: the kernel has no netlink address family.
 pub const EAFNOSUPPORT: i32 = libc::EAFNOSUPPORT;
+
+/// The signal [`on_interrupt`] caught while an [`InterruptGuard`] is installed; 0 for none.
+static INTERRUPTED: AtomicI32 = AtomicI32::new(0);
+
+/// The signal handler of [`InterruptGuard`]; storing an atomic is async-signal-safe.
+extern "C" fn on_interrupt(signal: libc::c_int) {
+    INTERRUPTED.store(signal, Ordering::SeqCst);
+}
+
+/// While alive, SIGINT and SIGTERM no longer end the process.
+///
+/// [`InterruptGuard::seen`] says whether one arrived. For a step that must not be cut off
+/// half-way, such as a kernel trace that would keep recording after the process ended.
+#[derive(Debug)]
+pub struct InterruptGuard {
+    /// The signals whose handler was replaced, with the action to put back.
+    previous: Vec<(libc::c_int, libc::sigaction)>,
+}
+
+impl InterruptGuard {
+    /// Installs the handler for SIGINT and SIGTERM.
+    #[must_use]
+    pub fn install() -> Self {
+        INTERRUPTED.store(0, Ordering::SeqCst);
+        let mut previous = Vec::new();
+        for signal in [libc::SIGINT, libc::SIGTERM] {
+            // SAFETY: an all-zero `sigaction` is a valid value of the plain C struct.
+            let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+            action.sa_sigaction = on_interrupt as extern "C" fn(libc::c_int) as libc::sighandler_t;
+            action.sa_flags = libc::SA_RESTART;
+            // SAFETY: `sa_mask` is a valid `sigset_t` inside `action`.
+            unsafe { libc::sigemptyset(&raw mut action.sa_mask) };
+            // SAFETY: as above.
+            let mut old: libc::sigaction = unsafe { std::mem::zeroed() };
+            // SAFETY: both pointers are to live `sigaction` values; the handler only stores an
+            // atomic, which is async-signal-safe.
+            if unsafe { libc::sigaction(signal, &raw const action, &raw mut old) } == 0 {
+                previous.push((signal, old));
+            }
+        }
+        Self { previous }
+    }
+
+    /// Whether SIGINT or SIGTERM arrived since [`install`](Self::install).
+    #[must_use]
+    pub fn seen(&self) -> bool {
+        INTERRUPTED.load(Ordering::SeqCst) != 0
+    }
+
+    /// The signal that arrived, as the person who sent it knows it: `Ctrl+C` for SIGINT.
+    #[must_use]
+    pub fn signal_name(&self) -> Option<&'static str> {
+        match INTERRUPTED.load(Ordering::SeqCst) {
+            0 => None,
+            libc::SIGINT => Some("Ctrl+C"),
+            libc::SIGTERM => Some("SIGTERM"),
+            _ => Some("a signal"),
+        }
+    }
+}
+
+impl Drop for InterruptGuard {
+    fn drop(&mut self) {
+        for (signal, old) in &self.previous {
+            // SAFETY: `old` is the action `sigaction` returned for this signal in `install`.
+            unsafe { libc::sigaction(*signal, old, std::ptr::null_mut()) };
+        }
+    }
+}
 
 /// The effective user id.
 pub fn euid() -> u32 {

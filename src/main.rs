@@ -164,21 +164,28 @@ fn record_trace(duration: Duration, output: &Path) -> (Option<PrivateTempDir>, O
         Ok(dir) => dir,
         Err(error) => {
             let log = format!("not recorded: no temporary directory: {error}\n");
-            return (None, Some(TraceRecording { log, etl: None }));
+            return (None, Some(TraceRecording { log, file: None }));
         }
     };
     let mut recording = trace::record(duration, dir.path(), |text| err(&format!("{ERROR_PREFIX}{text}\n")));
-    trace::keep_oversize(&mut recording, output);
+    xe_bug_report::sources::trace::keep_oversize(&mut recording, output, trace::EXTENSION);
     (Some(dir), Some(recording))
 }
 
-/// `--trace` is refused on other systems when the arguments are parsed.
-#[cfg(not(windows))]
-const fn record_trace(
-    _duration: Duration,
-    _output: &Path,
-) -> (Option<PrivateTempDir>, Option<TraceRecording>) {
-    (None, None)
+#[cfg(target_os = "linux")]
+fn record_trace(duration: Duration, output: &Path) -> (Option<PrivateTempDir>, Option<TraceRecording>) {
+    use xe_bug_report::sources::linux::trace;
+
+    let dir = match PrivateTempDir::create("xe-bug-report-trace-") {
+        Ok(dir) => dir,
+        Err(error) => {
+            let log = format!("not recorded: no temporary directory: {error}\n");
+            return (None, Some(TraceRecording { log, file: None }));
+        }
+    };
+    let mut recording = trace::record(duration, dir.path(), |text| err(&format!("{ERROR_PREFIX}{text}\n")));
+    xe_bug_report::sources::trace::keep_oversize(&mut recording, output, trace::EXTENSION);
+    (Some(dir), Some(recording))
 }
 
 /// How long the backstop waits for its message to reach stderr before it exits anyway.

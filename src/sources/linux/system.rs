@@ -125,6 +125,11 @@ pub fn capabilities() -> Option<Capabilities> {
     capabilities_from_status(&read_small("/proc/self/status"))
 }
 
+/// Whether this process runs as root (effective user id 0).
+pub fn is_root() -> bool {
+    euid() == 0
+}
+
 /// Whether this process holds `CAP_SYS_ADMIN` (for the sources that need it to read PCI config);
 /// when the capabilities cannot be read, whether it is root.
 pub fn has_sys_admin() -> bool {
@@ -290,8 +295,18 @@ pub fn uname_builtin(reader: &dyn Reader, rel_path: &str) -> Vec<Produced> {
 }
 
 /// The tools whose location on PATH is recorded in `system/env.txt` instead of the whole PATH.
-const ENV_TOOLS: &[&str] =
-    &["xpu-smi", "clinfo", "vainfo", "vulkaninfo", "eglinfo", "intel_gpu_top", "iclg", "igsc", "lspci"];
+const ENV_TOOLS: &[&str] = &[
+    "xpu-smi",
+    "clinfo",
+    "vainfo",
+    "vulkaninfo",
+    "eglinfo",
+    "intel_gpu_top",
+    "iclg",
+    "igsc",
+    "trace-cmd",
+    "lspci",
+];
 
 /// The environment variables that change GPU runtime behaviour, as sorted `KEY=value` lines, then
 /// where the diagnostic tools resolve on PATH (the PATH itself lists directories that say nothing

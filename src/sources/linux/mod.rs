@@ -30,6 +30,7 @@ pub mod selinux;
 pub mod state;
 pub mod system;
 pub mod text;
+pub mod trace;
 pub mod usermode;
 pub mod wsl;
 
@@ -957,6 +958,9 @@ fn tool_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
             .timeout(coredump::BACKTRACE_SOURCE_TIMEOUT)
             .group(TOOL_GROUP),
         );
+    }
+    if let Some(recording) = &options.trace {
+        out.extend(trace::sources(recording, system::is_root));
     }
     // Last of the host sources: it submits work to the GPU, so nothing that only reads should wait
     // behind it. A guard group of its own, so a hung tool before it does not skip it.

@@ -10,6 +10,7 @@ pub mod debug_keys;
 #[cfg(target_os = "linux")]
 pub mod linux;
 pub mod ocloc;
+pub mod trace;
 #[cfg(any(windows, test))]
 pub mod windows;
 

@@ -25,8 +25,8 @@ pub const MAX_TIMEOUT_SECS: u64 = 365 * 24 * 3600;
 pub const MIN_TRACE_SECS: u64 = 5;
 /// Longest `--trace` recording, in seconds; longer GPU traces grow past what the archive takes.
 pub const MAX_TRACE_SECS: u64 = 120;
-/// Time `--trace` needs besides the recording itself: starting WPR, then stopping it, which merges
-/// the trace and can take minutes on a busy system.
+/// Time `--trace` needs besides the recording itself: starting the recorder, then stopping it and
+/// writing the trace, which can take minutes on a busy system.
 pub const TRACE_OVERHEAD: Duration = Duration::from_mins(4);
 /// Largest `--since` window in minutes (365 days).
 pub const MAX_SINCE_MINUTES: u64 = 365 * 24 * 60;
@@ -46,7 +46,7 @@ pub struct Args {
     pub probe: bool,
     /// `--attach`: files and directories to include, in the typed order.
     pub attachments: Vec<PathBuf>,
-    /// `--trace`: record a GPU trace for this long before collecting (Windows).
+    /// `--trace`: record a GPU trace for this long before collecting.
     pub trace: Option<Duration>,
     /// `--minimal`, `--full` or the default.
     pub profile: Profile,
@@ -209,7 +209,7 @@ fn command() -> Command {
                 .long("trace")
                 .value_name("seconds")
                 .value_parser(value_parser!(u64).range(MIN_TRACE_SECS..=MAX_TRACE_SECS))
-                .help("Record a GPU event trace (WPR) for 5 to 120 s while you reproduce the problem (Windows; elevated)"),
+                .help("Record a GPU event trace for 5 to 120 s while you reproduce the problem (trace-cmd as root; WPR elevated)"),
         )
         .arg(Arg::new("verbose").long("verbose").action(ArgAction::SetTrue).help("Log progress to stderr and list every source that was not collected completely"))
         .arg(
@@ -360,9 +360,6 @@ where
         return Err(usage("--probe is supported on Linux only".to_owned()));
     }
     let trace = matches.get_one::<u64>("trace").map(|&seconds| Duration::from_secs(seconds));
-    if trace.is_some() && !cfg!(windows) {
-        return Err(usage("--trace is supported on Windows only".to_owned()));
-    }
 
     let since = match matches.get_one::<String>("since") {
         None => None,
