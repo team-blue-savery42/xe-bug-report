@@ -219,11 +219,24 @@ where
 
 /// The environment variables that change GPU runtime behaviour, as `system/env.txt`.
 pub fn produce_environment() -> Vec<Produced> {
-    vec![Produced {
-        rel_path: "system/env.txt".to_owned(),
-        data: environment_text(std::env::vars_os()).into_bytes(),
-        ..Produced::default()
-    }]
+    let mut text = environment_text(std::env::vars_os());
+    text.push_str(&tool_locations(crate::procio::find_in_path));
+    vec![Produced { rel_path: "system/env.txt".to_owned(), data: text.into_bytes(), ..Produced::default() }]
+}
+
+/// The diagnostic tools whose location `system/env.txt` records.
+pub const ENV_TOOLS: &[&str] = &["xpu-smi", "vulkaninfo", "sycl-ls", "ocloc", "unitrace", "wpr"];
+
+/// One `# <tool>: <path>` line per [`ENV_TOOLS`] entry, as `find` (the configuration file, then
+/// PATH) resolves it, or `(not found)`.
+pub fn tool_locations(find: impl Fn(&str) -> Option<PathBuf>) -> String {
+    let mut text = String::new();
+    for tool in ENV_TOOLS {
+        let location =
+            find(tool).map_or_else(|| "(not found)".to_owned(), |path| path.to_string_lossy().into_owned());
+        let _ = writeln!(text, "# {tool}: {location}");
+    }
+    text
 }
 
 // ---- directories ----------------------------------------------------------------------------------

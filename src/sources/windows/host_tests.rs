@@ -310,3 +310,13 @@ fn architectures() {
     assert_eq!(architecture_name(" Arch2 "), "arch2");
     assert_eq!(architecture_name(""), "unknown architecture");
 }
+
+#[test]
+fn env_txt_ends_with_where_each_tool_was_found() {
+    let find = |tool: &str| (tool == "ocloc").then(|| PathBuf::from(r"C:\oneAPI\ocloc.exe"));
+    assert_eq!(
+        tool_locations(find),
+        "# xpu-smi: (not found)\n# vulkaninfo: (not found)\n# sycl-ls: (not found)\n\
+         # ocloc: C:\\oneAPI\\ocloc.exe\n# unitrace: (not found)\n# wpr: (not found)\n"
+    );
+}
