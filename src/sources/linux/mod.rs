@@ -89,7 +89,8 @@ tile*/gt*/freq0/*_freq tile*/gt*/freq0/power_profile tile*/gt*/freq0/throttle/* 
 tile*/gt*/gtidle/* \
 tile*/gt*/engines/*/* \
 hwmon/hwmon*/* \
-drm/card*/dev drm/renderD*/dev";
+drm/card*/dev drm/renderD*/dev \
+drm/card*/gt_*_freq_mhz drm/card*/gt/gt*/* drm/card*/engine/*/*";
 
 /// The lines of `modinfo` output worth keeping: identity, version, dependencies and the parameter
 /// list. The `alias`, `firmware` and `import_ns` lines are tens of kilobytes of tables.
@@ -568,20 +569,22 @@ fn device_sources(options: &SourceOptions) -> Vec<Source> {
     }
     for device in &options.devices {
         let dir_rel = format!("dumps/{}/", device.bdf.dir_name());
-        let (dir, bdf) = (dir_rel.clone(), device.bdf);
+        let (dir, bdf, os_path) = (dir_rel.clone(), device.bdf, device.os_path.clone());
         out.push(
             builtin(
                 &dir_rel,
                 move |reader| {
-                    debugfs::devcoredump_builtin(
+                    let mut dumps = debugfs::devcoredump_builtin(
                         reader,
                         Path::new(debugfs::DEVCOREDUMP_CLASS_DIR),
                         &dir,
                         &bdf,
-                    )
+                    );
+                    dumps.extend(debugfs::i915_error_state(reader, Path::new(&os_path), &dir));
+                    dumps
                 },
                 Profile::Minimal,
-                "Device coredumps the driver captured after a hang or crash.",
+                "Device coredumps and the i915 error state the driver captured after a hang or crash.",
             )
             .gate(Gate::Root)
             .group(&device_group(device))

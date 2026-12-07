@@ -211,6 +211,24 @@ fn coredumps_are_taken_for_the_failing_device_only() {
 }
 
 #[test]
+fn i915_error_state_is_taken_only_when_one_was_saved() {
+    let dir = PrivateTempDir::create("xe-bug-report-test-").unwrap();
+    let device = fs::canonicalize(dir.path()).unwrap();
+    assert!(i915_error_state(&FsReader, &device, "dumps/x/").is_empty(), "no drm directory");
+    for card in ["card0", "card1", "card1-DP-1", "renderD128"] {
+        fs::create_dir_all(device.join("drm").join(card)).unwrap();
+    }
+    fs::write(device.join("drm/card0/error"), "No error state collected\n").unwrap();
+    fs::write(device.join("drm/card1/error"), "GPU HANG: ecode 12:1:85dffffb\n").unwrap();
+    fs::write(device.join("drm/card1-DP-1/error"), "not an error state").unwrap();
+    let out = i915_error_state(&FsReader, &device, "dumps/x/");
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].rel_path, "dumps/x/i915-error-state-1.txt");
+    assert_eq!(out[0].data, b"GPU HANG: ecode 12:1:85dffffb\n");
+    assert_eq!(out[0].status, Status::Collected);
+}
+
+#[test]
 fn reads_become_artifacts() {
     let ok =
         ReadResult { outcome: ReadOutcome::Read, data: b"x".to_vec(), truncated: true, error: String::new() };

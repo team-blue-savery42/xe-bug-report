@@ -344,6 +344,45 @@ pub fn devcoredump_builtin(
     out
 }
 
+/// What i915 writes to `card*/error` while it holds no error state.
+const I915_NO_ERROR_STATE: &[u8] = b"No error state collected";
+
+/// The i915 GPU error state of the device (`<device>/drm/card*/error`).
+///
+/// It is i915's counterpart of a device coredump: the engine, ring and request state the driver
+/// saved at the first hang since it was last cleared. Reading it does not clear it (writing does).
+/// Named `i915-error-state.txt` under `dir_rel`; nothing when the device has no such file or the
+/// driver holds no error state.
+pub fn i915_error_state(reader: &dyn Reader, device_dir: &Path, dir_rel: &str) -> Vec<Produced> {
+    let Ok(entries) = fs::read_dir(device_dir.join("drm")) else {
+        return Vec::new();
+    };
+    let is_card = |name: &str| {
+        name.strip_prefix("card").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let mut cards: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| is_card(&entry.file_name().to_string_lossy()))
+        .map(|entry| entry.path().join("error"))
+        .collect();
+    cards.sort_unstable();
+    cards
+        .iter()
+        .enumerate()
+        .filter_map(|(index, path)| {
+            let read = read_head(reader, path, DEVCOREDUMP_MAX);
+            if read.outcome == ReadOutcome::Read && read.data.starts_with(I915_NO_ERROR_STATE) {
+                return None;
+            }
+            let rel_path = match index {
+                0 => format!("{dir_rel}i915-error-state.txt"),
+                _ => format!("{dir_rel}i915-error-state-{index}.txt"),
+            };
+            from_read(rel_path, read)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 #[path = "debugfs_tests.rs"]
