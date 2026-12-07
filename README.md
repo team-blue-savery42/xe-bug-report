@@ -722,6 +722,7 @@ Notes on the Linux table:
 | minimal | - | `kernel/graphicsdrivers-registry.txt` | graphics kernel settings (TDR, scheduler) |
 | minimal | - | `kernel/crashcontrol-registry.txt` | whether a crash or watchdog dump can be written at all |
 | default | - | `kernel/localdumps-registry.txt` | where and how user-mode crash dumps are written |
+| default | - | `kernel/dwm-registry.txt` | window manager settings such as the multiplane overlay override (OverlayTestMode) |
 | minimal | - | `kernel/system-events.txt` | display, power and hardware-error events from the System log |
 | default | - | `kernel/application-events.txt` | application crash and error-reporting events |
 | default | - | `kernel/graphics-channel-events.txt` | events of the DxgKrnl, window manager, live dump and Intel graphics channels found on this machine |
