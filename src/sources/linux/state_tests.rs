@@ -64,9 +64,15 @@ fn the_state_report_decodes_the_taint_value() {
 #[test]
 fn the_state_probes_cover_suspend_counters_and_the_driver() {
     let probes = state_probes();
-    for label in
-        ["kernel.tainted", "xe module srcversion", "devcoredump disabled", "suspend_stats last_failed_dev"]
-    {
+    for label in [
+        "kernel.tainted",
+        "xe module srcversion",
+        "i915 module srcversion",
+        "devcoredump disabled",
+        "sched_ext state",
+        "sched_ext scheduler",
+        "suspend_stats last_failed_dev",
+    ] {
         assert!(probes.iter().any(|p| p.label == label), "{label}");
     }
     // Only plain world-readable attributes: nothing under debugfs or a write-only control.

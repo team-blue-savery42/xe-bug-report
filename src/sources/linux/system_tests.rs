@@ -98,6 +98,32 @@ fn id_text_names_the_accounts_and_capabilities() {
 }
 
 #[test]
+fn secure_boot_is_read_from_the_value_byte() {
+    let efi = |bytes: &[u8]| ReadResult {
+        outcome: ReadOutcome::Read,
+        data: bytes.to_vec(),
+        truncated: false,
+        error: String::new(),
+    };
+    assert_eq!(efi_flag(&efi(&[6, 0, 0, 0, 1])), "enabled");
+    assert_eq!(efi_flag(&efi(&[6, 0, 0, 0, 0])), "disabled");
+    assert_eq!(efi_flag(&efi(&[6, 0, 0])), "(unreadable: too short)");
+    assert_eq!(efi_flag(&ReadResult { outcome: ReadOutcome::Missing, ..Default::default() }), "(absent)");
+
+    let reader =
+        MapReader::new(&[(SECURE_BOOT_VAR, efi(&[6, 0, 0, 0, 1])), (SETUP_MODE_VAR, efi(&[6, 0, 0, 0, 0]))]);
+    let dir = crate::procio::PrivateTempDir::create("efi").unwrap();
+    let out = security_builtin(&reader, "system/security.txt", dir.path());
+    let text = String::from_utf8_lossy(&out[0].data).into_owned();
+    assert!(text.contains("/sys/module/module/parameters/sig_enforce: (absent)\n"), "{text}");
+    assert!(text.ends_with(
+        "UEFI Secure Boot: enabled\nUEFI setup mode: disabled\nshim validation disabled (MokSBStateRT): no\n"
+    ), "{text}");
+    let legacy = security_builtin(&reader, "system/security.txt", &dir.path().join("absent"));
+    assert!(String::from_utf8_lossy(&legacy[0].data).ends_with("UEFI Secure Boot: (not booted with UEFI)\n"));
+}
+
+#[test]
 fn builtins_read_only_through_the_reader() {
     let reader = MapReader::new(&[
         ("/proc/sys/kernel/dmesg_restrict", read_of("1\n")),
@@ -114,7 +140,7 @@ fn builtins_read_only_through_the_reader() {
     assert!(text.contains("kernel.dmesg_restrict: 1\n"));
     assert!(text.contains("/sys/fs/selinux/enforce: (absent)\n"));
     assert!(text.contains("/sys/kernel/security/lockdown: (denied)\n"));
-    assert_eq!(reader.asked.lock().unwrap().len(), 8);
+    assert_eq!(reader.asked.lock().unwrap().len(), 9);
 
     let dmi = probe_builtin(&reader, "system/dmi.txt", &dmi_probes());
     let text = String::from_utf8_lossy(&dmi[0].data).into_owned();

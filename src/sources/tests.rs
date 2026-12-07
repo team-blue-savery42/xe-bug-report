@@ -630,7 +630,8 @@ fn builtins_read_only_through_the_reader() {
     assert!(text.contains("kernel.dmesg_restrict: 1\n"));
     assert!(text.contains("/sys/fs/selinux/enforce: (absent)\n"));
     assert!(text.contains("/sys/kernel/security/lockdown: (denied)\n"));
-    assert_eq!(asked.len(), 8);
+    // Nine settings, then the three UEFI variables where this host booted with UEFI.
+    assert_eq!(asked.len(), if Path::new("/sys/firmware/efi").exists() { 12 } else { 9 });
 
     let (out, _) = run("system/dmi.txt");
     let text = String::from_utf8_lossy(&out[0].data).into_owned();

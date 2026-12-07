@@ -372,7 +372,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | full | - | `system/memory-limits.txt` | Memory pressure, huge pages and the locked memory limit. |
 | default | - | `system/icd.txt` | OpenCL, Vulkan and EGL drivers and layers the loaders will find. |
 | default | - | `system/umd-config.txt` | Driver configuration overrides and shader and compiler cache state. |
-| minimal | - | `system/security.txt` | Kernel and LSM settings that restrict GPU and log access. |
+| minimal | - | `system/security.txt` | Kernel and LSM settings that restrict GPU and log access, and Secure Boot. |
 | minimal | - | `system/dev-dri.txt` | Ownership and permissions of the GPU device nodes. |
 | minimal | - | `system/dmi.txt` | Platform vendor, model and BIOS version. |
 | minimal | root | `system/dmi-serials/` | Platform serial numbers and UUID; omitted while redacting. |
@@ -517,8 +517,9 @@ Notes on the Linux table:
   opened, or write into the kernel log (`*force*`, `*reset*`, `*inject*`, `fail_*`, `*dmesg*`, `*lfd*`,
   `forcewake_all`, `wedged_mode`), is never read, at any level.
 - `system/state.txt` records the kernel taint value with its flags spelled out (a `W` means a
-  warning already fired), the `xe` module build and state, the suspend counters (which device failed
-  an S3/S4 transition), `panic_on_warn`, `core_pattern` and whether devcoredump is disabled.
+  warning already fired), the `xe` and `i915` module builds and state, the suspend counters (which
+  device failed an S3/S4 transition), `panic_on_warn`, `core_pattern`, whether devcoredump is
+  disabled and whether a BPF CPU scheduler (`sched_ext`, common on CachyOS) is loaded, and which.
   `kernel/config.txt` keeps the symbols of the running kernel's configuration that change how a report
   reads (debug checks, devcoredump, IOMMU defaults, PCIe AER, lockdep, sanitizers), from
   `/proc/config.gz` or `/boot/config-<release>`.
@@ -532,6 +533,10 @@ Notes on the Linux table:
   (names only; no event is opened). `system/power.txt` records power supplies, the platform profile,
   package power limits, temperatures and the CPU governor; battery serial numbers and model names are
   not read.
+- `system/security.txt` also records `module.sig_enforce` and, from the UEFI variables, whether
+  Secure Boot is enabled, whether the firmware is in setup mode and whether shim validation is
+  disabled: an unsigned out-of-tree driver (a DKMS backport of `i915` or `xe`) does not load under
+  Secure Boot.
 - `system/igsc.txt` runs `igsc list-devices` and, for each device listed, `igsc fw version`,
   `fw-data version`, `oprom-data version` and `oprom-code version` with `--device`. Nothing is
   updated. `igsc` opens the GPU's management engine interface (`/dev/mei*`), which only root can

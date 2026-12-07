@@ -273,9 +273,9 @@ fn system_sources() -> Vec<Source> {
     );
     out.push(builtin(
         "system/security.txt",
-        |reader| system::probe_builtin(reader, "system/security.txt", &system::security_probes()),
+        |reader| system::security_builtin(reader, "system/security.txt", Path::new("/sys/firmware/efi")),
         Profile::Minimal,
-        "Kernel and LSM settings that restrict GPU and log access.",
+        "Kernel and LSM settings that restrict GPU and log access, and Secure Boot.",
     ));
     out.push(builtin(
         "system/dev-dri.txt",

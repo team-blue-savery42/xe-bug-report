@@ -71,7 +71,7 @@ pub fn describe_taint(mask: u64) -> String {
 
 /// The files of the kernel state report, labelled by what they are.
 pub fn state_probes() -> Vec<Probe> {
-    let fixed: [(&str, &str); 13] = [
+    let fixed: [(&str, &str); 17] = [
         ("kernel.tainted", "/proc/sys/kernel/tainted"),
         ("kernel.panic_on_warn", "/proc/sys/kernel/panic_on_warn"),
         ("kernel.panic", "/proc/sys/kernel/panic"),
@@ -80,11 +80,16 @@ pub fn state_probes() -> Vec<Probe> {
         ("xe module initstate", "/sys/module/xe/initstate"),
         ("xe module refcnt", "/sys/module/xe/refcnt"),
         ("xe module taint", "/sys/module/xe/taint"),
+        ("i915 module srcversion", "/sys/module/i915/srcversion"),
+        ("i915 module initstate", "/sys/module/i915/initstate"),
         ("devcoredump disabled", "/sys/class/devcoredump/disabled"),
         ("power state", "/sys/power/state"),
         ("power mem_sleep", "/sys/power/mem_sleep"),
         ("power disk", "/sys/power/disk"),
         ("power pm_async", "/sys/power/pm_async"),
+        // A BPF CPU scheduler (sched_ext) changes when the threads that submit GPU work run.
+        ("sched_ext state", "/sys/kernel/sched_ext/state"),
+        ("sched_ext scheduler", "/sys/kernel/sched_ext/root/ops"),
     ];
     const SUSPEND_STATS: &[&str] = &[
         "success",
