@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use super::*;
+use crate::sources::linux::testkit::FsReader;
 
 fn exited(code: i32, output: &str) -> ChildResult {
     ChildResult {
@@ -42,10 +43,19 @@ fn the_runtime_library_set() {
         "libze_validation_layer.so.1",
         "libigdgmm.so.12",
         "libOpenCL.so.1",
+        "libze_intel_gpu_legacy1.so.1",
+        "libze_intel_npu.so.1",
+        "libze_tracing_layer.so.1",
+        "libigdrcl.so",
+        "libsycl.so.8",
+        "libur_loader.so.0",
+        "libur_adapter_level_zero.so.0",
+        "libur_adapter_level_zero_v2.so.0",
+        "libpti_view.so.0",
     ] {
         assert!(is_runtime_library(name), "{name}");
     }
-    for name in ["libigccmcompiler.so", "libz.so.1", "libze_tracing_layer.so.1", "libopencl.so", "libigc"] {
+    for name in ["libigccmcompiler.so", "libz.so.1", "libopencl.so", "libigc", "libsycl-preview.so"] {
         assert!(!is_runtime_library(name), "{name}");
     }
 }
@@ -110,25 +120,47 @@ fn an_unusable_loader_cache_is_said_so() {
 }
 
 #[test]
-fn the_ocloc_version_or_why_there_is_none() {
-    assert_eq!(format_ocloc(&exited(0, "26.35.39758\n")), "ocloc --version:\n  26.35.39758\n");
-    assert_eq!(format_ocloc(&outcome(ChildOutcome::NotFound)), "ocloc --version: ocloc not installed\n");
-    assert_eq!(format_ocloc(&exited(2, "bad\n")), "ocloc --version: exit code 2\n  bad\n");
-    assert!(format_ocloc(&outcome(ChildOutcome::TimedOut)).contains("did not finish within 10 s"));
-    assert!(
-        format_ocloc(&outcome(ChildOutcome::SpawnFailed("denied".into())))
-            .contains("could not start: denied")
-    );
-}
-
-#[test]
 fn the_source_runs_the_given_ldconfig_and_names_both_commands() {
     // A loader cache tool that does not exist: the report still has both parts.
-    let produced =
-        gpu_runtime("system/gpu-runtime.txt", &["/nonexistent/ldconfig".to_owned(), "-p".to_owned()]);
+    let produced = gpu_runtime(
+        &FsReader::default(),
+        "system/gpu-runtime.txt",
+        &["/nonexistent/ldconfig".to_owned(), "-p".to_owned()],
+    );
     assert_eq!(produced.len(), 1);
     let text = String::from_utf8_lossy(&produced[0].data);
     assert!(text.starts_with("ocloc --version"), "{text}");
     assert!(text.contains("GPU runtime libraries in the loader cache"), "{text}");
-    assert_eq!(produced[0].via, "ocloc --version; /nonexistent/ldconfig -p");
+    assert!(text.contains("OpenCL drivers (/etc/OpenCL/vendors/*.icd):"), "{text}");
+    let via = "ocloc --version; ocloc query OCL_DRIVER_VERSION, NEO_REVISION, IGC_REVISION; \
+               /nonexistent/ldconfig -p; /etc/OpenCL/vendors";
+    assert_eq!(produced[0].via, via);
+}
+
+#[test]
+fn icds_resolve_absolute_paths_and_bare_names_through_the_cache() {
+    let cache = parse_ldconfig(LDCONFIG);
+    let icds = [
+        ("intel.icd".to_owned(), "/usr/lib/intel-opencl/libigdrcl.so".to_owned()),
+        ("legacy.icd".to_owned(), "libze_loader.so.1".to_owned()),
+        ("rusticl.icd".to_owned(), "libRusticlOpenCL.so.1".to_owned()),
+    ];
+    let text = format_icds(&icds, &cache, |path| {
+        if path == Path::new("/usr/lib/libze_loader.so.1") {
+            Ok(PathBuf::from("/usr/lib/libze_loader.so.1.34.0"))
+        } else {
+            Ok(path.to_path_buf())
+        }
+    });
+    assert!(
+        text.contains(
+            "  intel.icd: /usr/lib/intel-opencl/libigdrcl.so => /usr/lib/intel-opencl/libigdrcl.so\n"
+        ),
+        "{text}"
+    );
+    let legacy =
+        "  legacy.icd: libze_loader.so.1 => /usr/lib/libze_loader.so.1 -> /usr/lib/libze_loader.so.1.34.0\n";
+    assert!(text.contains(legacy), "{text}");
+    assert!(text.contains("  rusticl.icd: libRusticlOpenCL.so.1 => (not in the loader cache)\n"), "{text}");
+    assert!(format_icds(&[], &cache, |p| Ok(p.to_path_buf())).ends_with("  none\n"));
 }

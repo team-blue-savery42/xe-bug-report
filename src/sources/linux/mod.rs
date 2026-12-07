@@ -330,7 +330,7 @@ fn system_sources() -> Vec<Source> {
     out.push(
         builtin(
             "system/gpu-runtime.txt",
-            |_| runtime::gpu_runtime("system/gpu-runtime.txt", &ldconfig_argv()),
+            |reader| runtime::gpu_runtime(reader, "system/gpu-runtime.txt", &ldconfig_argv()),
             Profile::Minimal,
             "Exact compute runtime versions: ocloc and the files the GPU runtime libraries resolve to.",
         )
