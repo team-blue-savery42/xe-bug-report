@@ -18,6 +18,13 @@ pub fn binary() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_xe-bug-report"))
 }
 
+/// Where the binary looks for its configuration file during the tests: a directory under Cargo's
+/// test scratch space that holds none, so the tester's own file (`~/.config/xe-bug-report/config`,
+/// `%APPDATA%\xe-bug-report\config`) cannot add tools to a run.
+pub fn no_config_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("no-config")
+}
+
 /// A fresh private temporary directory, removed when dropped.
 pub fn temp_dir() -> tempfile::TempDir {
     tempfile::Builder::new().prefix("xe-bug-report-test-").tempdir().expect("create a temp dir")
@@ -69,10 +76,12 @@ impl Invocation {
         self
     }
 
-    /// Runs the binary to completion with stdin closed.
+    /// Runs the binary to completion with stdin closed, and without the tester's configuration file
+    /// unless the invocation sets `XDG_CONFIG_HOME` or `APPDATA` itself.
     pub fn run(self) -> Run {
         let mut command = Command::new(binary());
         command.args(&self.args).stdin(Stdio::null());
+        command.env("XDG_CONFIG_HOME", no_config_dir()).env("APPDATA", no_config_dir());
         for (key, value) in &self.env {
             match value {
                 Some(value) => command.env(key, value),
