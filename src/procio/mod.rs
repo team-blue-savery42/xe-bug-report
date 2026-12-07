@@ -113,11 +113,16 @@ fn run_child_full(
     let Some(program) = argv.first().filter(|p| !p.is_empty()) else {
         return failed("empty command line".to_owned());
     };
-    let resolved = if has_separator(program) {
-        PathBuf::from(program)
+    // argv[0] is the name as typed, except for a tool the configuration file places outside PATH:
+    // tools that find their own installation from argv[0] (icpx) need its full path then.
+    let (resolved, arg0) = if has_separator(program) {
+        (PathBuf::from(program), program.clone())
+    } else if let Some(path) = configured_tool(program) {
+        let arg0 = path.to_string_lossy().into_owned();
+        (path, arg0)
     } else {
-        match find_in_path(program) {
-            Some(path) => path,
+        match imp::find_in_path(program) {
+            Some(path) => (path, program.clone()),
             None => return finish(ChildOutcome::NotFound, Vec::new(), false),
         }
     };
@@ -141,7 +146,7 @@ fn run_child_full(
     if let Some(dir) = dir {
         cmd.current_dir(dir);
     }
-    imp::configure(&mut cmd, program);
+    imp::configure(&mut cmd, &arg0);
     let spawned = cmd.spawn();
     // The Command owns the write ends; dropping it closes the parent's copies, so EOF on the read
     // end means every holder in the child tree has gone.
@@ -226,11 +231,16 @@ pub fn read_nonblocking_bounded(path: &Path, max: Bytes, keep: Keep) -> ReadResu
 /// [`set_tool_locations`] (the configuration file): its own entry, then the extra directories.
 pub fn find_in_path(program: &str) -> Option<PathBuf> {
     if !has_separator(program)
-        && let Some(found) = TOOL_LOCATIONS.get().and_then(|locations| locations.find(program))
+        && let Some(found) = configured_tool(program)
     {
         return Some(found);
     }
     imp::find_in_path(program)
+}
+
+/// Where the configuration file places the bare `program`, if it does.
+fn configured_tool(program: &str) -> Option<PathBuf> {
+    TOOL_LOCATIONS.get().and_then(|locations| locations.find(program))
 }
 
 /// Where the configuration file says the tools are; consulted by [`find_in_path`] before PATH.

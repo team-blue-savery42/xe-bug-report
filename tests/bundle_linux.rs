@@ -444,6 +444,38 @@ fn a_stub_xpu_smi_is_run_and_recorded_in_the_manifest() {
     assert!(version.contains("Version: 9.9.9.stub"), "{version}");
 }
 
+#[test]
+fn a_tool_from_the_configuration_file_gets_its_full_path_as_argv0() {
+    // Tools such as icpx find their installation from argv[0]; one placed outside PATH by the
+    // configuration file must not be started with the bare name. system/gpu-runtime.txt runs
+    // `ocloc --version` by name and is in the minimal profile.
+    // A script cannot see argv[0] (the kernel passes the script path to the interpreter), so the
+    // stub is a small program built with the rustc that builds these tests.
+    let dir = common::temp_dir();
+    let source = dir.path().join("argv0.rs");
+    std::fs::write(
+        &source,
+        "fn main() { println!(\"argv0={}\", std::env::args().next().unwrap_or_default()); }\n",
+    )
+    .unwrap();
+    let stub = dir.path().join("ocloc-stub");
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let built = std::process::Command::new(rustc).arg("-o").arg(&stub).arg(&source).status().unwrap();
+    assert!(built.success(), "rustc failed");
+    let config_home = dir.path().join("config");
+    std::fs::create_dir_all(config_home.join("xe-bug-report")).unwrap();
+    std::fs::write(
+        config_home.join("xe-bug-report/config"),
+        format!("[tools]\nocloc = {}\n", stub.display()),
+    )
+    .unwrap();
+    let out = common::temp_dir();
+    let (_, zip) =
+        minimal_bundle_with(Invocation::new().env("XDG_CONFIG_HOME", &config_home), out.path(), &[]);
+    let runtime = String::from_utf8(zip.read_named("system/gpu-runtime.txt").unwrap()).unwrap();
+    assert!(runtime.contains(&format!("argv0={}", stub.display())), "{runtime}");
+}
+
 /// A stub `xpu-smi` with the given shell body, in a temporary directory.
 fn stub_xpu_smi(dir: &Path, body: &str) -> std::path::PathBuf {
     let stub = dir.join("xpu-smi-stub");
