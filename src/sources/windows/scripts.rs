@@ -6,12 +6,31 @@
 //! quotes. Each prints plain text and never fails the whole script when one query is missing.
 
 /// The Khronos loader registry keys (OpenCL vendors, Vulkan drivers and layers; both registry
-/// views and the current user), with the target of each entry: the file version of a library,
-/// or the manifest's library and its version.
+/// views and the current user) and the loader entries each present display adapter registers in
+/// its class key (`OpenCLDriverName`, `VulkanDriverName`, `LevelZeroDriverPath` and their `Wow`
+/// forms), with the target of each entry: the file version of a library, or the manifest's library
+/// and its version. Current (DCH) drivers register only in the adapter key, so on most machines
+/// the Khronos keys are absent and the adapter section is where the drivers are.
 pub const KHRONOS_ICDS: &str = concat!(
     r"function Get-FileVer($p) { $f = Get-Item -LiteralPath $p -ErrorAction SilentlyContinue; ",
     r"if ($f) { 'file version ' + $f.VersionInfo.FileVersion + ', product version ' + $f.VersionInfo.ProductVersion } ",
     r"else { 'file not found' } }; ",
+    r"function Describe($n) { $path = $n; ",
+    r"if (-not [IO.Path]::IsPathRooted($n)) { $path = Join-Path (Join-Path $env:SystemRoot 'System32') $n }; ",
+    r"$f = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue; ",
+    r"if ($null -eq $f) { '    ' + $path + ' not found'; return }; ",
+    r"if ($f.Extension -eq '.dll') { '    ' + (Get-FileVer $path) } ",
+    r"elseif ($f.Extension -eq '.json') { ",
+    r"$j = $null; try { $j = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json } catch { }; ",
+    r"$entry = $null; if ($j.ICD) { $entry = $j.ICD } elseif ($j.layer) { $entry = $j.layer } ",
+    r"elseif ($j.layers) { $entry = @($j.layers)[0] }; ",
+    r"if ($entry) { ",
+    r"'    name ' + $entry.name + ', api_version ' + $entry.api_version + ', implementation_version ' + $entry.implementation_version; ",
+    r"$lib = $entry.library_path; ",
+    r"if ($lib) { $full = $lib; ",
+    r"if (-not [IO.Path]::IsPathRooted($lib)) { $full = Join-Path (Split-Path $path) $lib; ",
+    r"if (-not (Test-Path -LiteralPath $full)) { $full = Join-Path (Join-Path $env:SystemRoot 'System32') $lib } }; ",
+    r"'    library ' + $lib + ': ' + (Get-FileVer $full) } } } }; ",
     r"$keys = 'HKLM:\SOFTWARE\Khronos\OpenCL\Vendors', 'HKLM:\SOFTWARE\WOW6432Node\Khronos\OpenCL\Vendors', ",
     r"'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers', 'HKLM:\SOFTWARE\WOW6432Node\Khronos\Vulkan\Drivers', ",
     r"'HKLM:\SOFTWARE\Khronos\Vulkan\ImplicitLayers', 'HKLM:\SOFTWARE\WOW6432Node\Khronos\Vulkan\ImplicitLayers', ",
@@ -25,22 +44,17 @@ pub const KHRONOS_ICDS: &str = concat!(
     r"foreach ($n in $item.GetValueNames()) { ",
     r"'  ' + $n + ' = ' + $item.GetValue($n); ",
     r"if ($n -eq '') { continue }; ",
-    r"$path = $n; ",
-    r"if (-not [IO.Path]::IsPathRooted($n)) { $path = Join-Path (Join-Path $env:SystemRoot 'System32') $n }; ",
-    r"$f = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue; ",
-    r"if ($null -eq $f) { '    ' + $path + ' not found'; continue }; ",
-    r"if ($f.Extension -eq '.dll') { '    ' + (Get-FileVer $path) } ",
-    r"elseif ($f.Extension -eq '.json') { ",
-    r"$j = $null; try { $j = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json } catch { }; ",
-    r"$entry = $null; if ($j.ICD) { $entry = $j.ICD } elseif ($j.layer) { $entry = $j.layer } ",
-    r"elseif ($j.layers) { $entry = @($j.layers)[0] }; ",
-    r"if ($entry) { ",
-    r"'    name ' + $entry.name + ', api_version ' + $entry.api_version + ', implementation_version ' + $entry.implementation_version; ",
-    r"$lib = $entry.library_path; ",
-    r"if ($lib) { $full = $lib; ",
-    r"if (-not [IO.Path]::IsPathRooted($lib)) { $full = Join-Path (Split-Path $path) $lib; ",
-    r"if (-not (Test-Path -LiteralPath $full)) { $full = Join-Path (Join-Path $env:SystemRoot 'System32') $lib } }; ",
-    r"'    library ' + $lib + ': ' + (Get-FileVer $full) } } } } }"
+    r"Describe $n } }; ",
+    r"$names = 'OpenCLDriverName', 'OpenCLDriverNameWow', 'VulkanDriverName', 'VulkanDriverNameWow', ",
+    r"'LevelZeroDriverPath'; ",
+    r"Get-PnpDevice -Class Display -PresentOnly -ErrorAction SilentlyContinue | ForEach-Object { ",
+    r"$drv = (Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName 'DEVPKEY_Device_Driver' -ErrorAction SilentlyContinue).Data; ",
+    r"if (-not $drv) { return }; ",
+    r"$class = Get-ItemProperty -Path ('HKLM:\SYSTEM\CurrentControlSet\Control\Class\' + $drv) -ErrorAction SilentlyContinue; ",
+    r"'[adapter ' + $_.FriendlyName + ', class key ' + $drv + ']'; $any = $false; ",
+    r"foreach ($v in $names) { foreach ($p in @($class.$v)) { if (-not $p) { continue }; $any = $true; ",
+    r"'  ' + $v + ' = ' + $p; Describe $p } }; ",
+    r"if (-not $any) { '  no loader entries' } }"
 );
 
 /// The user-mode driver libraries (graphics, compute, media and loader libraries by name pattern)
