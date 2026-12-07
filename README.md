@@ -450,8 +450,8 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | default | root | `devices/<dev>/debugfs/` | Driver internals: engines, topology, firmware and GuC state, memory managers, display. |
 | full | root | `devices/<dev>/guc-log/` | GuC firmware log of each GT (up to 4 MiB each). |
 | minimal | root | `dumps/<dev>/` | Device coredumps and the i915 error state the driver captured after a hang or crash. |
-| default | root | `dumps/<dev>/pmt-crashlog*.bin` | Raw firmware crash log regions of the platform telemetry interface. |
 | default | root | `dumps/<dev>/pmt-crashlog*.txt` | Identity and state of each firmware crash log region. |
+| default | root | `dumps/<dev>/pmt-crashlog*.bin` | Raw firmware crash log regions of the platform telemetry interface. |
 | minimal | root | `devices/<dev>/ras-counters.json` | Error counters of the device from the kernel's drm-ras interface. |
 | minimal | - | `system/platform-devices.txt` | Management engine firmware, flash partitions, telemetry regions and perf events. |
 | default | - | `system/power.txt` | Power supplies, platform profile, power limits, temperatures and CPU governor. |
@@ -555,6 +555,11 @@ Notes on the Linux table:
   `i915-error-state.txt`: the GPU error state i915 saves at the first hang (`drm/card*/error`), its
   counterpart of a devcoredump. Reading it does not clear it; when the driver holds no error state
   the file is not written. Both are readable by root only.
+- `dumps/<dev>/pmt-crashlog*` are read through the platform telemetry driver (`intel_vsec`), not
+  the GPU driver, so they have a guard group of their own: a crash log read that does not return
+  skips only the crash logs, not the device's other rows. On an Arc Pro B70 with a 7.2.8 test
+  kernel, reading a crash log region oopsed in `intel_pmt_read` (stock 7.3.8 reads it); the `.txt`
+  part is read first.
 - `devices/<dev>/power.txt` is read before any other attribute of the device. Reading a frequency,
   an idle residency or a temperature can wake a runtime-suspended GPU, after which its power state
   would always read `active`; this file is the state the device was in.

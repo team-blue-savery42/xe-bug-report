@@ -661,11 +661,17 @@ fn device_sources(options: &SourceOptions) -> Vec<Source> {
         );
     }
     // The binary and the text are separate sources because redaction applies to a whole source.
+    // They are read by intel_vsec and pmt_class, not the GPU driver, so they have a guard group of
+    // their own: on an Arc Pro B70 with a 7.2.8 test kernel, reading a crash log region oopsed in
+    // intel_pmt_read (stock 7.3.8 reads it), and in the device group that cost every later read of
+    // the device (lspci, xpu-smi). The text comes first, so the region identities survive a binary
+    // read that fails.
     for device in &options.devices {
         let dir_rel = format!("dumps/{}/", device.bdf.dir_name());
+        let group = format!("{}:pmt", device_group(device));
         for (suffix, part, why) in [
-            (".bin", PmtPart::Binary, "Raw firmware crash log regions of the platform telemetry interface."),
             (".txt", PmtPart::Info, "Identity and state of each firmware crash log region."),
+            (".bin", PmtPart::Binary, "Raw firmware crash log regions of the platform telemetry interface."),
         ] {
             let (dir, os_path) = (dir_rel.clone(), device.os_path.clone());
             let mut source = builtin(
@@ -675,7 +681,7 @@ fn device_sources(options: &SourceOptions) -> Vec<Source> {
                 why,
             )
             .gate(Gate::Root)
-            .group(&device_group(device));
+            .group(&group);
             if part == PmtPart::Binary {
                 source = source.binary();
             }
