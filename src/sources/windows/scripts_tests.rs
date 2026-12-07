@@ -170,6 +170,24 @@ fn the_library_script_scans_the_intel_driver_store_folders() {
 }
 
 #[test]
+fn the_registry_script_reads_the_loader_entries_of_each_adapter() {
+    assert!(KHRONOS_ICDS.contains("Get-PnpDevice -Class Display -PresentOnly"));
+    assert!(KHRONOS_ICDS.contains(r"'HKLM:\SYSTEM\CurrentControlSet\Control\Class\' + $drv"));
+    for name in [
+        "'OpenCLDriverName'",
+        "'OpenCLDriverNameWow'",
+        "'VulkanDriverName'",
+        "'VulkanDriverNameWow'",
+        "'LevelZeroDriverPath'",
+    ] {
+        assert!(KHRONOS_ICDS.contains(name), "{name}");
+    }
+    // A value can be a multi-string; each path is described.
+    assert!(KHRONOS_ICDS.contains("foreach ($p in @($class.$v))"));
+    assert!(KHRONOS_ICDS.contains("'  no loader entries'"));
+}
+
+#[test]
 fn the_registry_script_skips_the_default_value_and_resolves_bare_library_names() {
     assert!(KHRONOS_ICDS.contains("if ($n -eq '') { continue }"));
     assert!(KHRONOS_ICDS.contains("Test-Path -LiteralPath $full"));

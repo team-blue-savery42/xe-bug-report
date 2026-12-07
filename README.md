@@ -828,6 +828,10 @@ Notes on the Windows table:
   reads the same counters from the WMI performance classes
   (`Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine`, `..._GPUAdapterMemory`,
   `..._GPUProcessMemory`), whose names do not depend on the language, twice a second apart.
+- `devices/khronos-icd.txt` also lists, for each present display adapter, the
+  `OpenCLDriverName`, `VulkanDriverName` and `LevelZeroDriverPath` values (and their `Wow` forms)
+  of its class key, with the file version or manifest of each. Current drivers register there and
+  not under the Khronos keys, which are then all `not present`.
 - `devices/pcie-link.txt` describes every present Intel PCI display adapter: the current and
   maximum link speed (`2.5` to `64 GT/s`) and width from the PnP device properties, the dedicated
   memory the driver reports (`HardwareInformation.qwMemorySize`) and the memory ranges Windows
