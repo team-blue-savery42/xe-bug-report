@@ -61,8 +61,8 @@ pub const PKG_KEEP: &[&str] = &[
     "vfio",
 ];
 
-/// Size cap of `/var/log/dpkg.log`.
-const DPKG_LOG_MAX: Bytes = Bytes::mib(4);
+/// Size cap of the GPU-related lines of `/var/log/dpkg.log`.
+const DPKG_LOG_MAX: Bytes = Bytes::mib(1);
 /// Size cap of `/var/log/apt/history.log`.
 const APT_HISTORY_MAX: Bytes = Bytes::mib(1);
 /// Size cap of the GPU-related lines of `/var/log/pacman.log`.

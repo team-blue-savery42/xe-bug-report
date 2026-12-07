@@ -48,7 +48,7 @@ fn glob_matching_is_segment_local_star_only() {
 #[test]
 fn debugfs_allowlist_never_reaches_the_denylist() {
     let patterns = debugfs_patterns();
-    for pattern in &patterns {
+    for pattern in patterns.iter().chain(&guc_log_patterns()) {
         for part in pattern.split('/') {
             assert!(!is_denied_debugfs_name(part), "{pattern}");
         }
@@ -57,8 +57,9 @@ fn debugfs_allowlist_never_reaches_the_denylist() {
         }
         assert!(!pattern.contains(".."), "{pattern}");
     }
-    // The GuC log is the last file read, in both layouts.
-    assert_eq!(&patterns[patterns.len() - 2..], ["gt*/uc/guc_log", "tile*/gt*/uc/guc_log"]);
+    // The GuC log is a source of its own, in both layouts.
+    assert!(!patterns.iter().any(|p| p.contains("guc_log")));
+    assert_eq!(guc_log_patterns(), ["gt*/uc/guc_log", "tile*/gt*/uc/guc_log"]);
     // Each GT file is looked for in both layouts.
     for name in
         ["gt*/hw_engines", "tile*/gt*/hw_engines", "gt*/uc/gsc_info", "tile*/gt*/uc/guc_pc", "tile*/vram_mm"]
@@ -140,7 +141,7 @@ fn debugfs_builtin_reads_only_allowlisted_files() {
     touch(&dev, "i915_psr_status");
     let names: Vec<String> =
         debugfs_builtin(&FsReader, root, rel, &bdf).into_iter().map(|p| p.rel_path).collect();
-    // Device files first, then the tile files, then the GT files of both layouts, the GuC log last.
+    // Device files first, then the tile files, then the GT files of both layouts; no GuC log.
     assert_eq!(
         names,
         [
@@ -149,9 +150,16 @@ fn debugfs_builtin_reads_only_allowlisted_files() {
             format!("{rel}tile0/vram_mm"),
             format!("{rel}gt0/hw_engines"),
             format!("{rel}tile0/gt0/hw_engines"),
-            format!("{rel}gt0/uc/guc_log"),
         ]
     );
+    let guc = "devices/0000-03-00.0/guc-log/";
+    let names: Vec<String> =
+        guc_log_builtin(&FsReader, root, guc, &bdf).into_iter().map(|p| p.rel_path).collect();
+    assert_eq!(names, [format!("{guc}gt0/uc/guc_log")]);
+    touch(&root.join("0000:04:00.0"), "name");
+    let other = PciAddress { bus: 4, ..bdf };
+    let none = guc_log_builtin(&FsReader, root, guc, &other);
+    assert_eq!(none[0].reason, "the driver has no GuC log in debugfs");
 }
 
 #[test]

@@ -375,7 +375,12 @@ The profile of a source is the smallest profile that includes it.
 |---|---|---|
 | `minimal` | `--minimal` | The essentials: versions, kernel log of the current boot, PCI identity and link state, device sysfs attributes, the package list, `xpu-smi` discovery. No samples. |
 | `default` | no flag | `minimal` plus host layout, previous-boot log, debugfs, PCI detail, per-device `xpu-smi` queries and samples. |
-| `full` | `--full` | `default` plus large or slow sources: the system log, the full `clinfo` dump, the memory limits and the crash reports of GPU runtime crashes on Linux; `dxdiag` and the raw System event log on Windows. |
+| `full` | `--full` | `default` plus large or slow sources: the GuC log, the system log, the full `clinfo` dump, the memory limits and the crash reports of GPU runtime crashes on Linux; the display class registry, `dxdiag` and the raw System event log on Windows. |
+
+Large captures are opt-in. A source that can grow past 1 MiB is in `full`, or is cut to its last
+(or first) 1 MiB in the smaller profiles, with two exceptions kept in every profile because they
+are the evidence of a crash or hang: the kernel logs and the device coredumps and i915 error state
+(which exist only after a hang). `--trace` and `--attach` add their files only when given.
 
 `--minimal` and `--full` cannot be combined. `--list` prints the sources the chosen options would
 collect.
@@ -443,6 +448,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | minimal | - | `devices/<dev>/iommu.txt` | IOMMU group, translation type and reserved regions of the device. |
 | default | - | `devices/<dev>/display.txt` | Display connectors with status, modes and a decoded EDID without serial number. |
 | default | root | `devices/<dev>/debugfs/` | Driver internals: engines, topology, firmware and GuC state, memory managers, display. |
+| full | root | `devices/<dev>/guc-log/` | GuC firmware log of each GT (up to 4 MiB each). |
 | minimal | root | `dumps/<dev>/` | Device coredumps and the i915 error state the driver captured after a hang or crash. |
 | default | root | `dumps/<dev>/pmt-crashlog*.bin` | Raw firmware crash log regions of the platform telemetry interface. |
 | default | root | `dumps/<dev>/pmt-crashlog*.txt` | Identity and state of each firmware crash log region. |
@@ -571,8 +577,11 @@ Notes on the Linux table:
 - `devices/<dev>/debugfs/` reads exact file names only: the engine, topology, firmware (`guc_info`,
   `huc_info`, `gsc_info`, `guc_pc`), workaround, power gate, memory manager (`vram_mm`, `ggtt`,
   `gtt_mm`, `stolen_mm`) and display state (`i915_*_status`, `i915_display_info`, `i915_vbt`) files,
-  looked for in the `gt*/` and `tile*/gt*/` layouts, and the GuC log last. A name the driver does not
-  have is skipped silently; if none exists the source says so. Anything that can change state when
+  looked for in the `gt*/` and `tile*/gt*/` layouts. A name the driver does not have is skipped
+  silently; if none exists the source says so. The GuC log, up to 4 MiB per GT, is
+  `devices/<dev>/guc-log/` in `full`, read the same way: after a hang the xe device coredump and
+  the i915 error state in `dumps/<dev>/` already hold a GuC log snapshot, so the live log is for
+  firmware problems without a hang (power, frequency, SLPC). Anything that can change state when
   opened, or write into the kernel log (`*force*`, `*reset*`, `*inject*`, `fail_*`, `*dmesg*`, `*lfd*`,
   `forcewake_all`, `wedged_mode`), is never read, at any level.
 - `system/state.txt` records the kernel taint value with its flags spelled out (a `W` means a
@@ -759,7 +768,7 @@ Notes on the Linux table:
 | default | elevated | `system/bcdedit.txt` | boot settings such as test signing and debug mode |
 | minimal | - | `devices/pnputil-devices.txt` | display devices, their problem status and driver candidates |
 | default | - | `devices/pnputil-drivers.txt` | display drivers in the driver store |
-| default | - | `devices/display-class-registry.txt` | display device class registry key |
+| full | - | `devices/display-class-registry.txt` | display device class registry key |
 | default | - | `devices/directx-registry.txt` | DirectX adapters as DXGI sees them: driver version, memory, ids |
 | default | - | `devices/gpu-preference-registry.txt` | per-application GPU choice on systems with more than one GPU |
 | default | - | `devices/intel-igfx-registry-machine.txt` | compute-runtime debug keys set in the registry (read before the environment) |
