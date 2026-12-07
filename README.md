@@ -796,8 +796,9 @@ Notes on the Windows table:
 - `dumps/wer-kernel-reports.txt` keeps the report parameters (event type, bugcheck and live kernel
   event codes, module and driver) of the newest kernel reports and drops user-interface text, loaded
   module lists, application paths and the machine name; dumps are never copied.
-- The `health`, `raslog` and `crashlog` views, the coredumps, firmware crash logs and `drm-ras`
-  counters exist on Linux only. GPUs are found with one PowerShell query of the PnP devices.
+- The `health`, `raslog` and `crashlog` views, the coredumps, firmware crash logs, `drm-ras`
+  counters and the `--probe` fill exist on Linux only. GPUs are found with one PowerShell query of
+  the PnP devices.
 
 ## Access required
 
@@ -1139,6 +1140,16 @@ A GPU problem often comes with a hung driver, and a hung read must not hang the 
 
 To check an archive: `unzip -t bundle.zip`. To see what a run would collect before running it:
 `xe-bug-report --list --full`.
+
+Other tools that complement the bundle:
+
+- The Intel System Support Utility (SSU, from Intel's download center) writes the system report
+  Intel customer support usually asks for, on Windows and Linux. Attaching both answers the
+  questions of either side.
+- For a GPU hang or timeout detection and recovery (TDR) on Windows, record a trace while
+  reproducing it: `wpr -start GPU -start Video -filemode`, reproduce, then
+  `wpr -stop gpu-hang.etl`, and open the trace in GPUView or Windows Performance Analyzer. The
+  bundle's `kernel/etw-providers.txt` lists the providers such a trace can record.
 
 ## Development
 
