@@ -85,6 +85,7 @@ Linux:
 | `dkms` | DKMS | `kernel/dkms.txt` |
 | `ldconfig` | glibc | `system/ldconfig.txt`, `system/gpu-runtime.txt` |
 | `ocloc` | [Intel Graphics Compute Runtime](https://github.com/intel/compute-runtime) | `system/gpu-runtime.txt` |
+| `igsc` | [igsc](https://github.com/intel/igsc) | `system/igsc.txt` |
 | `dpkg-query` | dpkg | `packages/dpkg.txt`, `packages/apt-origin.txt` |
 | `apt-cache` | apt | `packages/apt-origin.txt` |
 | `rpm` | RPM | `packages/rpm*.txt` |
@@ -121,8 +122,8 @@ Related Intel projects:
   `xpu-smi`.
 - [Intel Graphics Compute Runtime](https://github.com/intel/compute-runtime): defines
   the debug keys recorded in `system/env.txt`.
-- [igsc](https://github.com/intel/igsc): GPU firmware update tool; its location is
-  recorded in `system/env.txt`.
+- [igsc](https://github.com/intel/igsc): GPU firmware update tool; only its read-only
+  `list-devices` and `version` commands are run, for `system/igsc.txt`.
 
 ## Usage
 
@@ -401,6 +402,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | minimal | - | `system/platform-devices.txt` | Management engine firmware, flash partitions, telemetry regions and perf events. |
 | default | - | `system/power.txt` | Power supplies, platform profile, power limits, temperatures and CPU governor. |
 | default | root | `system/drm-clients.txt` | Processes that hold the GPU open and their memory and engine use. |
+| default | root | `system/igsc.txt` | GSC firmware, firmware data and option ROM versions of each discrete GPU. |
 | minimal | root | `processes/<pid>/` | GPU libraries, GPU runtime environment and thread wait states of a process (--pid). |
 | default | - | `pci/lspci-nn.txt` | PCI devices with numeric ids. |
 | default | - | `pci/lspci-tree.txt` | PCI topology as a tree. |
@@ -456,6 +458,7 @@ Notes on the Linux table:
 - `packages/apt-origin.txt` exists only where `dpkg-query` and `apt-cache` are installed,
   `packages/dnf-origin.txt` only where `dnf` is and `packages/pacman-origin.txt` only where `pacman`
   is.
+- `system/igsc.txt` exists only where `igsc` is installed.
 - `xpu-smi/<dev>/crashlog/` exists only where `iclg` is installed.
 - `attachments/<n>-<name>/` exists once per `--attach`, whatever the profile, last in the table (on
   Windows as well).
@@ -529,6 +532,11 @@ Notes on the Linux table:
   (names only; no event is opened). `system/power.txt` records power supplies, the platform profile,
   package power limits, temperatures and the CPU governor; battery serial numbers and model names are
   not read.
+- `system/igsc.txt` runs `igsc list-devices` and, for each device listed, `igsc fw version`,
+  `fw-data version`, `oprom-data version` and `oprom-code version` with `--device`. Nothing is
+  updated. `igsc` opens the GPU's management engine interface (`/dev/mei*`), which only root can
+  open on most systems; the row is then skipped with `needs root`. An integrated GPU or an image the
+  device does not have gives a non-zero exit, recorded as it is.
 - `packages/dpkg.txt`, `packages/rpm.txt` and `packages/pacman.txt` keep the GPU drivers and
   runtimes and the rest of the graphics stack: Mesa, Vulkan, `libdrm`, the loaders, the kernel image, headers and firmware
   packages, display servers and compositors, `qemu` and `libvirt`; `packages/rpm.txt` adds the
@@ -724,7 +732,7 @@ and the manifest `gate` entry use these five names:
 |---|---|---|
 | `kernel_log` | root, CAP_SYSLOG, membership of the 'adm' or 'systemd-journal' group, or sysctl kernel.dmesg_restrict=0 | `kernel/kmsg.txt`, `kernel/kmsg-prev-boot.txt`, `system/syslog` |
 | `device_access` | membership of the 'render' group, or root | the `xpu-smi` queries, `clinfo`, `vainfo`, `vulkaninfo`, `eglinfo`, `sycl-ls`, `intel_gpu_top`, the `--probe` fill |
-| `root` | root | debugfs, coredumps, the i915 error state, firmware crash logs, `drm-ras` counters, owner-only sysfs attributes, most `xe` module parameters, the `drm.debug` mask, DMI serial numbers, `iclg` crash logs, the detailed `xpu-smi discovery` (DMI tables), other users' DRM clients, and the environment, libraries and wait channels of another user's `--pid` process (the process's own user can read them too) |
+| `root` | root | debugfs, coredumps, the i915 error state, firmware crash logs, the `igsc` firmware versions, `drm-ras` counters, owner-only sysfs attributes, most `xe` module parameters, the `drm.debug` mask, DMI serial numbers, `iclg` crash logs, the detailed `xpu-smi discovery` (DMI tables), other users' DRM clients, and the environment, libraries and wait channels of another user's `--pid` process (the process's own user can read them too) |
 | `sys_admin` | root or CAP_SYS_ADMIN | PCI configuration space beyond the first 64 bytes: `lspci -vvv` link and AER detail, `lspci -xxxx`; `/proc/iomem` addresses |
 | `elevated` | an elevated (Administrator) prompt | Windows: `dumps/listings.txt`, `dumps/wer-kernel-reports.txt`, `system/power-requests.txt`, `system/bcdedit.txt` |
 

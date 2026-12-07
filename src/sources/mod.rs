@@ -132,6 +132,8 @@ pub struct Tools {
     /// `dnf`, for the repository each RPM package came from.
     pub dnf: bool,
     pub pacman: bool,
+    /// The GPU firmware tool, for the firmware versions of discrete GPUs.
+    pub igsc: bool,
     /// Firmware crash log extraction.
     pub iclg: bool,
     pub vulkaninfo: bool,
@@ -152,6 +154,7 @@ impl Tools {
             rpm: present("rpm"),
             dnf: present("dnf"),
             pacman: present("pacman"),
+            igsc: present("igsc"),
             iclg: present("iclg"),
             vulkaninfo: present("vulkaninfo"),
             eglinfo: present("eglinfo"),
