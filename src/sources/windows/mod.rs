@@ -329,6 +329,13 @@ DeviceName,DriverVersion,DriverDate,InfName,DeviceID,Manufacturer,IsSigned,Signe
         "where and how user-mode crash dumps are written",
     ));
     sources.push(command(
+        "kernel/dwm-registry.txt",
+        &["reg", "query", "HKLM\\SOFTWARE\\Microsoft\\Windows\\Dwm"],
+        Profile::Default,
+        crate::bundle::source::DEFAULT_TIMEOUT,
+        "window manager settings such as the multiplane overlay override (OverlayTestMode)",
+    ));
+    sources.push(command(
         "kernel/system-events.txt",
         &[
             "wevtutil",

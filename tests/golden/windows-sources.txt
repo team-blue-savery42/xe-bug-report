@@ -27,6 +27,7 @@ devices/pcie-link.txt
 kernel/graphicsdrivers-registry.txt
 kernel/crashcontrol-registry.txt
 kernel/localdumps-registry.txt
+kernel/dwm-registry.txt
 kernel/system-events.txt
 kernel/application-events.txt
 kernel/graphics-channel-events.txt

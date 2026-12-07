@@ -80,6 +80,7 @@ fn covers_the_golden_paths_in_order() {
             "kernel/graphicsdrivers-registry.txt",
             "kernel/crashcontrol-registry.txt",
             "kernel/localdumps-registry.txt",
+            "kernel/dwm-registry.txt",
             "kernel/system-events.txt",
             "kernel/application-events.txt",
             "kernel/graphics-channel-events.txt",
@@ -196,6 +197,7 @@ fn profiles_are_as_documented() {
         "packages/umd-versions.txt",
         "packages/intel-software.txt",
         "devices/pcie-link.txt",
+        "kernel/dwm-registry.txt",
     ] {
         assert_eq!(profile(rel), Profile::Default, "{rel}");
     }
@@ -250,6 +252,7 @@ fn timeouts_caps_and_flags_are_as_documented() {
         "devices/intel-igfx-registry-user.txt",
         "kernel/crashcontrol-registry.txt",
         "kernel/localdumps-registry.txt",
+        "kernel/dwm-registry.txt",
     ] {
         assert_eq!(t(rel), Duration::from_secs(10), "{rel}");
     }
@@ -397,6 +400,10 @@ fn the_added_commands() {
         ["reg", "query", "HKLM\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\LocalDumps", "/s"]
     );
     assert_eq!(argv(row(&sources, "kernel/etw-providers.txt")), ["logman", "query", "providers"]);
+    assert_eq!(
+        argv(row(&sources, "kernel/dwm-registry.txt")),
+        ["reg", "query", "HKLM\\SOFTWARE\\Microsoft\\Windows\\Dwm"]
+    );
     let link = argv(row(&sources, "devices/pcie-link.txt"));
     assert!(link[4].ends_with(scripts::PCIE_LINK), "{}", link[4]);
     assert_eq!(row(&sources, "kernel/etw-providers.txt").keep_lines, ["intel", "igfx", "dxgkrnl", "display"]);
