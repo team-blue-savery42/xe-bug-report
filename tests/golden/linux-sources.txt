@@ -75,6 +75,7 @@ full     device_access  tools/clinfo.txt                             OpenCL plat
 default  device_access  tools/clinfo-list.txt                        OpenCL platforms and devices, one line each.
 default  device_access  tools/clinfo-limits.txt                      Largest single allocation and global memory size of each OpenCL device.
 default  device_access  tools/vainfo.txt                             Video acceleration driver, version and supported profiles.
+default  device_access  tools/level-zero.txt                         Level Zero drivers, devices, IP versions and Sysman state; the loader's driver search log.
 default  device_access  tools/vulkaninfo.txt                         Vulkan loader, drivers and devices.
 default  device_access  tools/eglinfo.txt                            EGL and OpenGL renderer and driver version per platform.
 default  device_access  tools/sycl-ls.txt                            SYCL platforms and devices.

@@ -119,7 +119,7 @@ Windows (all but `xpu-smi` ship with Windows):
 Related Intel projects:
 
 - [Level Zero loader](https://github.com/oneapi-src/level-zero): needed by
-  `xpu-smi`.
+  `xpu-smi`, `tools/level-zero.txt` and `--probe`.
 - [Intel Graphics Compute Runtime](https://github.com/intel/compute-runtime): defines
   the debug keys recorded in `system/env.txt`.
 - [igsc](https://github.com/intel/igsc): GPU firmware update tool; only its read-only
@@ -428,6 +428,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | default | device_access | `tools/clinfo-list.txt` | OpenCL platforms and devices, one line each. |
 | default | device_access | `tools/clinfo-limits.txt` | Largest single allocation and global memory size of each OpenCL device. |
 | default | device_access | `tools/vainfo.txt` | Video acceleration driver, version and supported profiles. |
+| default | device_access | `tools/level-zero.txt` | Level Zero drivers, devices, IP versions and Sysman state; the loader's driver search log. |
 | default | device_access | `tools/vulkaninfo.txt` | Vulkan loader, drivers and devices. |
 | default | device_access | `tools/eglinfo.txt` | EGL and OpenGL renderer and driver version per platform. |
 | default | device_access | `tools/sycl-ls.txt` | SYCL platforms and devices. |
@@ -615,6 +616,24 @@ Notes on the Linux table:
   skips the tools after it in that group, which most likely wait on the same stuck state; the
   host sources are not affected. A tool that crashes (a Vulkan loader with two incompatible drivers
   does) is recorded as `failed` with the signal; that is itself a finding.
+- `tools/level-zero.txt` is what Level Zero itself reports, for systems without `xpu-smi`. It
+  submits no work and changes nothing: it loads `libze_loader.so.1` in a child process (killed after
+  15 seconds, in a guard group of its own) and records, per driver, the API version and the driver
+  version (`driverVersion`, and its compute runtime reading as `major.minor.build`, where the build
+  is the last field of the release); per device, the name, ids, flags (integrated, sub-device, ECC,
+  on-demand paging), core clock, `maxMemAllocSize`, EU topology, the IP version (architecture,
+  release, revision, which tell steppings apart), the PCI address and fastest link (to match
+  `--device`), the sub-device count, each memory and each engine group (compute, copy) with its
+  queue count. From Sysman (`zesInit`), per device: whether a reset is required and why, the
+  repair status, the PCI link state, firmware names and versions, each frequency domain with its
+  actual and requested frequency and throttle reasons, each memory module with its health and free
+  memory, and each temperature sensor. A query the driver or loader does not support is recorded
+  with its result code (`not exported by this loader` for an entry point an older loader lacks)
+  and the next one runs. Device and driver UUIDs are not recorded. The child runs with the loader's
+  logging on (`ZEL_ENABLE_LOADER_LOGGING=1`, `ZEL_LOADER_LOGGING_LEVEL=debug`,
+  `ZEL_LOADER_LOG_CONSOLE=1`, so nothing is written to `~/.oneapi_logs`, and
+  `ZE_ENABLE_LOADER_DEBUG_TRACE=1`); those lines, which say which driver libraries the loader found,
+  loaded or rejected and why, are kept under `[loader log]`.
 - `system/drm-clients.txt` lists the processes that hold a DRM device node open and the `drm-*`
   usage lines of each (memory per region, engine time). Without root only the caller's own processes
   can be listed, and the source is then `truncated` with `needs root`. Every read goes through the
@@ -757,7 +776,7 @@ and the manifest `gate` entry use these five names:
 | Gate | Needs (exact text) | Covers |
 |---|---|---|
 | `kernel_log` | root, CAP_SYSLOG, membership of the 'adm' or 'systemd-journal' group, or sysctl kernel.dmesg_restrict=0 | `kernel/kmsg.txt`, `kernel/kmsg-prev-boot.txt`, `system/syslog` |
-| `device_access` | membership of the 'render' group, or root | the `xpu-smi` queries, `clinfo`, `vainfo`, `vulkaninfo`, `eglinfo`, `sycl-ls`, `intel_gpu_top`, the `--probe` fill |
+| `device_access` | membership of the 'render' group, or root | the `xpu-smi` queries, `clinfo`, `vainfo`, `vulkaninfo`, `eglinfo`, `sycl-ls`, `intel_gpu_top`, the Level Zero enumeration (`tools/level-zero.txt`), the `--probe` fill |
 | `root` | root | debugfs, coredumps, the i915 error state, firmware crash logs, the `igsc` firmware versions, the SELinux audit log, `drm-ras` counters, owner-only sysfs attributes, most `xe` module parameters, the `drm.debug` mask, DMI serial numbers, `iclg` crash logs, the detailed `xpu-smi discovery` (DMI tables), other users' DRM clients, and the environment, libraries and wait channels of another user's `--pid` process (the process's own user can read them too) |
 | `sys_admin` | root or CAP_SYS_ADMIN | PCI configuration space beyond the first 64 bytes: `lspci -vvv` link and AER detail, `lspci -xxxx`; `/proc/iomem` addresses |
 | `elevated` | an elevated (Administrator) prompt | Windows: `dumps/listings.txt`, `dumps/wer-kernel-reports.txt`, `system/power-requests.txt`, `system/bcdedit.txt` |
@@ -867,7 +886,8 @@ xe-bug-report-20261110T163000Z.zip
   dumps/     <dev>/ device coredumps and raw firmware crash logs (Linux);
              crash dump listings (Windows)
   packages/  installed GPU stack packages, or the driver list (Windows)
-  tools/     clinfo, vainfo, vulkaninfo, eglinfo and the other user-mode tools (Linux); dxdiag (Windows, --full only)
+  tools/     clinfo, vainfo, vulkaninfo, eglinfo, the Level Zero enumeration and the other user-mode
+             tools (Linux); dxdiag (Windows, --full only)
   attachments/ <n>-<name>/ the files given with --attach
 ```
 
@@ -1048,7 +1068,8 @@ A GPU problem often comes with a hung driver, and a hung read must not hang the 
   seconds, so a driver call that never returns costs the child, never the collection; the report
   then says which call it was in. It ends without running the driver's exit handlers, which can hang
   on a wedged GPU. A child in uninterruptible sleep in the driver cannot be killed (see below); the
-  collector stops waiting for it about 2 seconds after the kill.
+  collector stops waiting for it about 2 seconds after the kill. `tools/level-zero.txt` loads the
+  driver the same way, in a child of its own that submits nothing and is killed after 15 seconds.
 - If the main thread is stuck somewhere no limit covers, a backstop thread ends the process with
   exit code 124 sixty seconds after the deadline, after removing `<output>.partial`.
 - A child process in uninterruptible kernel sleep cannot be killed. After a backstop exit, children

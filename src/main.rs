@@ -33,18 +33,24 @@ const ENUMERATION_LIMIT: Duration = Duration::from_secs(5);
 
 fn main() {
     #[cfg(target_os = "linux")]
-    if std::env::args_os().nth(1).is_some_and(|arg| arg == xe_bug_report::sources::linux::liveness::CHILD_ARG)
-    {
-        probe_child();
+    if let Some(arg) = std::env::args_os().nth(1) {
+        use xe_bug_report::sources::linux::{level_zero_info, liveness};
+        if arg == liveness::CHILD_ARG {
+            level_zero_child(liveness::child_main);
+        }
+        if arg == level_zero_info::CHILD_ARG {
+            level_zero_child(level_zero_info::child_main);
+        }
     }
     std::process::exit(real_main());
 }
 
-/// The `--probe` child (see `sources::linux::liveness`): writes its report to stdout and ends with
-/// `_exit`, so a driver whose exit handlers hang on a wedged GPU cannot keep it alive.
+/// A Level Zero child (the `--probe` fill of `sources::linux::liveness`, the enumeration of
+/// `sources::linux::level_zero_info`): writes its report to stdout and ends with `_exit`, so a
+/// driver whose exit handlers hang on a wedged GPU cannot keep it alive.
 #[cfg(target_os = "linux")]
-fn probe_child() -> ! {
-    let code = xe_bug_report::sources::linux::liveness::child_main(&mut std::io::stdout().lock());
+fn level_zero_child(child_main: fn(&mut dyn Write) -> i32) -> ! {
+    let code = child_main(&mut std::io::stdout().lock());
     xe_bug_report::sys::unix::exit_immediately(code)
 }
 
