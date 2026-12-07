@@ -451,3 +451,15 @@ fn table_does_not_depend_on_devices() {
     };
     assert_eq!(rows(&options).len(), rows(&SourceOptions::default()).len());
 }
+
+#[test]
+fn the_trace_rows_exist_only_with_a_recording() {
+    let is_trace = |path: &String| path.starts_with("tools/gpu-trace");
+    assert!(!rows(&SourceOptions::default()).iter().any(|s| is_trace(&s.rel_path)));
+    let options = SourceOptions {
+        trace: Some(crate::bundle::source::TraceRecording::default()),
+        ..SourceOptions::default()
+    };
+    let paths: Vec<String> = rows(&options).into_iter().map(|s| s.rel_path).filter(is_trace).collect();
+    assert_eq!(paths, ["tools/gpu-trace.txt", "tools/gpu-trace.etl"]);
+}

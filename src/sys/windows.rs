@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Safe wrappers over the few `windows-sys` calls xe-bug-report needs: job objects, token
-//! elevation and the OEM code page. Every `unsafe` block carries a `// SAFETY:` comment.
+//! elevation, the OEM code page and a console Ctrl+C handler. Every `unsafe` block carries a `// SAFETY:` comment.
 #![allow(unsafe_code)]
 
 use std::io;
@@ -8,6 +8,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::process::Child;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
 use windows_sys::Win32::Globalization::{GetOEMCP, MultiByteToWideChar};
@@ -18,6 +19,7 @@ use windows_sys::Win32::Security::{
     GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
 };
 use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
+use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
@@ -87,6 +89,57 @@ impl Drop for Job {
         // KILL_ON_JOB_CLOSE this also kills whatever is still in the job.
         unsafe {
             CloseHandle(self.handle as HANDLE);
+        }
+    }
+}
+
+/// Set by [`on_console_ctrl`] while a [`CtrlCGuard`] is installed.
+static CTRL_C_SEEN: AtomicBool = AtomicBool::new(false);
+
+/// The console control handler of [`CtrlCGuard`]: Ctrl+C and Ctrl+Break are recorded and do not
+/// end the process; every other event goes on to the default handler.
+unsafe extern "system" fn on_console_ctrl(kind: u32) -> i32 {
+    if kind == CTRL_C_EVENT || kind == CTRL_BREAK_EVENT {
+        CTRL_C_SEEN.store(true, Ordering::SeqCst);
+        1
+    } else {
+        0
+    }
+}
+
+/// While alive, Ctrl+C and Ctrl+Break no longer end the process.
+///
+/// [`CtrlCGuard::seen`] says whether one was pressed. For a step that must not be cut off half-way,
+/// such as a system-wide trace that would keep recording after the process ended.
+#[derive(Debug)]
+pub struct CtrlCGuard {
+    installed: bool,
+}
+
+impl CtrlCGuard {
+    /// Installs the handler; without a console it does nothing and [`seen`](Self::seen) stays false.
+    #[must_use]
+    pub fn install() -> Self {
+        CTRL_C_SEEN.store(false, Ordering::SeqCst);
+        // SAFETY: the handler is a plain `extern "system"` function that only stores an atomic.
+        let installed = unsafe { SetConsoleCtrlHandler(Some(on_console_ctrl), 1) } != 0;
+        Self { installed }
+    }
+
+    /// Whether Ctrl+C or Ctrl+Break was pressed since [`install`](Self::install).
+    #[must_use]
+    pub fn seen(&self) -> bool {
+        CTRL_C_SEEN.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for CtrlCGuard {
+    fn drop(&mut self) {
+        if self.installed {
+            // SAFETY: removes the handler added by `install`; the function stays valid.
+            unsafe {
+                SetConsoleCtrlHandler(Some(on_console_ctrl), 0);
+            }
         }
     }
 }

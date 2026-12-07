@@ -21,6 +21,13 @@ pub const MAX_SAMPLES: u32 = 3600;
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 /// Largest `--timeout` in seconds (one year); keeps `Instant + timeout` from overflowing.
 pub const MAX_TIMEOUT_SECS: u64 = 365 * 24 * 3600;
+/// Shortest `--trace` recording, in seconds.
+pub const MIN_TRACE_SECS: u64 = 5;
+/// Longest `--trace` recording, in seconds; longer GPU traces grow past what the archive takes.
+pub const MAX_TRACE_SECS: u64 = 120;
+/// Time `--trace` needs besides the recording itself: starting WPR, then stopping it, which merges
+/// the trace and can take minutes on a busy system.
+pub const TRACE_OVERHEAD: Duration = Duration::from_mins(4);
 /// Largest `--since` window in minutes (365 days).
 pub const MAX_SINCE_MINUTES: u64 = 365 * 24 * 60;
 /// What a caller prints after a plain-text usage error.
@@ -39,6 +46,8 @@ pub struct Args {
     pub probe: bool,
     /// `--attach`: files and directories to include, in the typed order.
     pub attachments: Vec<PathBuf>,
+    /// `--trace`: record a GPU trace for this long before collecting (Windows).
+    pub trace: Option<Duration>,
     /// `--minimal`, `--full` or the default.
     pub profile: Profile,
     /// `--samples` (0 with `--minimal`).
@@ -61,6 +70,7 @@ impl Default for Args {
             pids: Vec::new(),
             probe: false,
             attachments: Vec::new(),
+            trace: None,
             profile: Profile::Default,
             samples: DEFAULT_SAMPLES,
             since: None,
@@ -97,7 +107,7 @@ fn command() -> Command {
         .override_usage(
             "xe-bug-report [--output <file>] [--device <bdf,...>] [--minimal | --full] [--samples <n>]\n       \
              [--since <duration>] [--no-redact] [--list] [--json] [--xpu-smi <path>] [--timeout <seconds>]\n       \
-             [--pid <pid,...>] [--probe] [--attach <path>]... [--verbose]\n       \
+             [--pid <pid,...>] [--probe] [--attach <path>]... [--trace <seconds>] [--verbose]\n       \
              xe-bug-report --version | -v\n       \
              xe-bug-report --help | -h",
         )
@@ -193,6 +203,13 @@ fn command() -> Command {
                 .action(ArgAction::Append)
                 .value_parser(value_parser!(OsString))
                 .help("A file or directory to include under attachments/ (repeatable; text is redacted, binary files are not)"),
+        )
+        .arg(
+            Arg::new("trace")
+                .long("trace")
+                .value_name("seconds")
+                .value_parser(value_parser!(u64).range(MIN_TRACE_SECS..=MAX_TRACE_SECS))
+                .help("Record a GPU event trace (WPR) for 5 to 120 s while you reproduce the problem (Windows; elevated)"),
         )
         .arg(Arg::new("verbose").long("verbose").action(ArgAction::SetTrue).help("Log progress to stderr and list every source that was not collected completely"))
         .arg(
@@ -342,6 +359,10 @@ where
     if probe && !cfg!(target_os = "linux") {
         return Err(usage("--probe is supported on Linux only".to_owned()));
     }
+    let trace = matches.get_one::<u64>("trace").map(|&seconds| Duration::from_secs(seconds));
+    if trace.is_some() && !cfg!(windows) {
+        return Err(usage("--trace is supported on Windows only".to_owned()));
+    }
 
     let since = match matches.get_one::<String>("since") {
         None => None,
@@ -375,6 +396,7 @@ where
         pids,
         probe,
         attachments,
+        trace,
         profile,
         samples,
         since,
