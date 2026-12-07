@@ -224,12 +224,14 @@ Details of the options:
   option is refused.
 - `--probe` checks that each GPU still completes the work it accepts (Linux only; refused on
   Windows). It submits a 4 KiB memory fill to every Level Zero device and waits up to 5 seconds for
-  it, in a child process that is killed after 10 seconds; `devices/probe.txt` records the result per
-  device: `ok`, `TIMEOUT` (accepted but never completed, the state a GPU can be left in after a page
-  fault), the failing call and its `ZE_RESULT_*` code, the step the child was in when it was killed
-  or crashed, or `loader not found`. It is opt-in because it submits work to the GPU and loads the
-  Level Zero driver; without `--probe` nothing is submitted. It needs access to a render node
-  (`device_access`). See [Hang safety](#hang-safety-and-signals).
+  it; when that completes and the device has a copy-only engine group (the blitter), the same fill
+  runs there, since a copy engine can hang while the compute engine still works. All of it runs in
+  a child process that is killed after 10 seconds; `devices/probe.txt` records the result per
+  device: `ok`, `TIMEOUT` naming the compute or the copy engine (accepted but never completed, the
+  state a GPU can be left in after a page fault), the failing call and its `ZE_RESULT_*` code, the
+  step the child was in when it was killed or crashed, or `loader not found`. It is opt-in because
+  it submits work to the GPU; without `--probe` nothing is submitted. It needs access to a render
+  node (`device_access`). See [Hang safety](#hang-safety-and-signals).
 - `--attach` adds a file or directory to the bundle as `attachments/<n>-<name>/` (`<n>` counts the
   `--attach` options from 1; repeat the option for more). A directory is copied with its
   subdirectories (16 levels deep). Only regular files are copied: symbolic links inside a directory
@@ -650,8 +652,11 @@ Notes on the Linux table:
   sources, after everything that only reads. It names each Level Zero device (name, PCI device id,
   `maxMemAllocSize`), the result and time of every call (`zeContextCreate`, `zeMemAllocDevice`,
   `zeCommandListCreateImmediate` on queue group 0, `zeCommandListAppendMemoryFill`,
-  `zeCommandListHostSynchronize` with a 5 s timeout, `zeDeviceGetStatus`) and a verdict; the first
-  `result:` line sums them up.
+  `zeCommandListHostSynchronize` with a 5 s timeout, `zeDeviceGetStatus`), then the copy engine
+  found (`copy engine: queue group <n>`, or `none` when no group copies without computing) and the
+  same three fill calls on it, marked `(copy)`, and a verdict; the first `result:` line sums them
+  up. The copy engine is not tried when the compute fill did not complete or the device status
+  was not `ZE_RESULT_SUCCESS`.
 - `system/iomem` needs `sys_admin`: without it the kernel prints every address as zero, so the
   file would say nothing. `system/cpuinfo` prints one block per kind of CPU with the processors
   that share it, not one per logical CPU. `system/env.txt` records where the diagnostic tools

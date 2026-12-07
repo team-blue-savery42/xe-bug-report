@@ -64,8 +64,10 @@ fn a_fill_that_never_completes_is_a_timeout() {
         format!("{HEAD}{}end\n", steps(&[(0, 0), (1, 0), (2, 0), (3, 0), (4, ZE_RESULT_NOT_READY), (5, 0)]));
     let text = report_text(&output, &ChildOutcome::Exited(0));
     assert!(
-        result_line(&text)
-            .starts_with("device 0.0: TIMEOUT: the fill was accepted but did not complete within 5 s")
+        result_line(&text).starts_with(
+            "device 0.0: TIMEOUT: the fill on the compute engine was accepted but did not complete within 5 s"
+        ),
+        "{text}"
     );
     assert!(text.contains("zeCommandListHostSynchronize: 0x00000001 (ZE_RESULT_NOT_READY)"), "{text}");
 }
@@ -145,6 +147,101 @@ fn a_child_stuck_past_the_deadline_is_killed_and_reported() {
     );
     assert!(text.contains("The child did not finish within 1 s and was killed."), "{text}");
     assert!(text.contains("zeCommandListAppendMemoryFill: ZE_RESULT_SUCCESS"), "{text}");
+}
+
+/// The copy-engine steps with their results, after a `copy 0.0 1` announcement.
+fn copy_steps(results: &[ZeResult]) -> String {
+    COPY_STEPS.iter().zip(results).fold("copy\t0.0\t1\n".to_owned(), |text, (step, code)| {
+        text + &format!("step\t0.0\t{step}\t{code}\t2\n")
+    })
+}
+
+fn compute_ok() -> String {
+    format!("{HEAD}{}", steps(&[(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (5, 0)]))
+}
+
+#[test]
+fn the_copy_only_group_is_the_first_that_copies_without_computing() {
+    assert_eq!(copy_only_group([0b1111, 0b0010, 0b0010]), Some(1));
+    assert_eq!(copy_only_group([0b1111, 0b0001]), None);
+    assert_eq!(copy_only_group([]), None);
+}
+
+#[test]
+fn a_copy_engine_fill_is_reported_in_its_place() {
+    let output = format!("{}{}end\n", compute_ok(), copy_steps(&[0, 0, 0]));
+    let report = parse_report(&output);
+    assert_eq!(report.devices[0].copy, Some(CopyGroup::Ordinal(1)));
+    assert_eq!(report.devices[0].steps.len(), 9);
+    let text = report_text(&output, &ChildOutcome::Exited(0));
+    assert_eq!(result_line(&text), "ok: 1 of 1 devices completed the fill");
+    assert!(
+        text.contains(
+            "  zeDeviceGetStatus: ZE_RESULT_SUCCESS (3 ms)\n  copy engine: queue group 1\n  \
+             zeCommandListCreateImmediate (copy): ZE_RESULT_SUCCESS (2 ms)\n"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("  zeCommandListHostSynchronize (copy): ZE_RESULT_SUCCESS (2 ms)\n  result: ok\n"));
+}
+
+#[test]
+fn a_device_without_a_copy_engine_says_so() {
+    let none = format!("{}copy\t0.0\tnone\nend\n", compute_ok());
+    let text = report_text(&none, &ChildOutcome::Exited(0));
+    assert_eq!(result_line(&text), "ok: 1 of 1 devices completed the fill");
+    assert!(
+        text.contains(
+            "  copy engine: none (no queue group copies without computing); not probed\n  result: ok"
+        )
+    );
+    let error = format!("{}copy\t0.0\terror\t2013265923\nend\n", compute_ok());
+    let text = report_text(&error, &ChildOutcome::Exited(0));
+    assert_eq!(result_line(&text), "ok: 1 of 1 devices completed the fill");
+    assert!(
+        text.contains(
+            "copy engine: not probed: zeDeviceGetCommandQueueGroupProperties returned 0x78000003 \
+             (ZE_RESULT_ERROR_UNSUPPORTED_FEATURE)"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_copy_engine_that_never_completes_is_a_copy_timeout() {
+    let output = format!("{}{}end\n", compute_ok(), copy_steps(&[0, 0, ZE_RESULT_NOT_READY]));
+    let text = report_text(&output, &ChildOutcome::Exited(0));
+    assert!(
+        result_line(&text).starts_with(
+            "device 0.0: TIMEOUT: the fill on the copy engine was accepted but did not complete within 5 s, \
+             although the compute engine completed the same fill"
+        ),
+        "{text}"
+    );
+    let failed = format!("{}{}end\n", compute_ok(), copy_steps(&[0x7000_0001]));
+    assert_eq!(
+        result_line(&report_text(&failed, &ChildOutcome::Exited(0))),
+        "device 0.0: error: zeCommandListCreateImmediate (copy) returned 0x70000001 (ZE_RESULT_ERROR_DEVICE_LOST)"
+    );
+}
+
+#[test]
+fn a_kill_in_the_copy_phase_names_the_copy_step() {
+    let in_copy = format!("{}{}", compute_ok(), copy_steps(&[0, 0]));
+    assert_eq!(
+        result_line(&report_text(&in_copy, &ChildOutcome::TimedOut)),
+        "device 0.0: killed at the 10 s deadline while in zeCommandListHostSynchronize (copy)"
+    );
+    // Killed after the status, before the queue groups were announced.
+    assert_eq!(
+        result_line(&report_text(&compute_ok(), &ChildOutcome::TimedOut)),
+        "device 0.0: killed at the 10 s deadline while in zeDeviceGetCommandQueueGroupProperties"
+    );
+    // An older child that never announces a copy group and finishes is still ok.
+    assert_eq!(
+        result_line(&report_text(&format!("{}end\n", compute_ok()), &ChildOutcome::Exited(0))),
+        "ok: 1 of 1 devices completed the fill"
+    );
 }
 
 #[test]
