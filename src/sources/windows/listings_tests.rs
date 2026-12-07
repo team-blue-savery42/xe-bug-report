@@ -208,3 +208,29 @@ fn a_missing_user_crash_dump_folder_is_not_an_error() {
     assert_eq!(p.status, Status::Collected);
     assert!(text(&p).contains("(not present)"));
 }
+
+#[test]
+fn the_intel_log_folder_is_listed_not_copied() {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = dir.path().join("Intel").join("Logs");
+    fs::create_dir_all(logs.join("IntelGFX")).unwrap();
+    fs::write(logs.join("IntelGFX").join("install.log"), b"secret contents").unwrap();
+    let roots = intel_log_roots(dir.path());
+    assert_eq!(roots.len(), 1);
+    assert!(roots[0].filter.is_empty());
+    assert!(roots[0].path.ends_with(Path::new("Intel").join("Logs")));
+    let p = list_intel_logs(dir.path());
+    assert_eq!(p.rel_path, "packages/intel-logs.txt");
+    assert_eq!(p.status, Status::Collected);
+    let listing = text(&p);
+    assert!(listing.contains("          15  IntelGFX\\install.log\n"), "{listing}");
+    assert!(!listing.contains("secret contents"));
+}
+
+#[test]
+fn a_missing_intel_log_folder_is_not_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = list_intel_logs(dir.path());
+    assert_eq!(p.status, Status::Collected);
+    assert!(text(&p).contains("(not present)"));
+}

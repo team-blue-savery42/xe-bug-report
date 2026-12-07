@@ -735,6 +735,7 @@ Notes on the Linux table:
 | default | - | `packages/driverquery.csv` | all loaded drivers with versions and dates |
 | default | - | `packages/umd-versions.txt` | versions of the user-mode graphics, compute and media driver libraries |
 | default | - | `packages/intel-software.txt` | installed Intel graphics software and its version |
+| default | - | `packages/intel-logs.txt` | Intel driver and software installer logs, listed but not copied |
 | default | - | `tools/vulkaninfo.txt` | Vulkan loader, drivers and devices |
 | default | - | `tools/sycl-ls.txt` | SYCL platforms and devices |
 | default | - | `tools/ocloc-version.txt` | compute runtime release of the offline compiler |
@@ -782,6 +783,9 @@ Notes on the Windows table:
   window manager, live dumps, the display or the Intel graphics driver (`Intel-GFX-Info/*`),
   as found on the machine. A channel without events in the `--since` window is listed with
   `(no events in the window)`.
+- `packages/intel-logs.txt` lists `%ProgramData%\Intel\Logs` (names, sizes and times), where the
+  Intel driver and software installers write their logs; the logs themselves are not copied. Attach
+  one with `--attach` when an install fails.
 - `system/gpu-counters.txt` names the processes using the GPU, `dumps/user-crashdumps.txt` lists
   executable names and `packages/intel-software.txt` installed Intel products; user paths and host
   names in them are redacted.

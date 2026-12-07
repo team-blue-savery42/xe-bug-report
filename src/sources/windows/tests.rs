@@ -93,6 +93,7 @@ fn covers_the_golden_paths_in_order() {
             "packages/driverquery.csv",
             "packages/umd-versions.txt",
             "packages/intel-software.txt",
+            "packages/intel-logs.txt",
             "tools/vulkaninfo.txt",
             "tools/sycl-ls.txt",
             "tools/ocloc-version.txt",
@@ -196,6 +197,7 @@ fn profiles_are_as_documented() {
         "dumps/user-crashdumps.txt",
         "packages/umd-versions.txt",
         "packages/intel-software.txt",
+        "packages/intel-logs.txt",
         "devices/pcie-link.txt",
         "kernel/dwm-registry.txt",
     ] {
@@ -300,9 +302,13 @@ fn only_the_rows_that_need_elevation_are_gated() {
             s.rel_path
         );
     }
-    for rel in
-        ["dumps/listings.txt", "dumps/wer-kernel-reports.txt", "dumps/user-crashdumps.txt", "system/env.txt"]
-    {
+    for rel in [
+        "dumps/listings.txt",
+        "dumps/wer-kernel-reports.txt",
+        "dumps/user-crashdumps.txt",
+        "packages/intel-logs.txt",
+        "system/env.txt",
+    ] {
         assert!(matches!(row(&sources, rel).spec, Spec::Builtin(_)), "{rel}");
     }
 }

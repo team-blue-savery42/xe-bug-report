@@ -39,6 +39,7 @@ dumps/user-crashdumps.txt
 packages/driverquery.csv
 packages/umd-versions.txt
 packages/intel-software.txt
+packages/intel-logs.txt
 tools/vulkaninfo.txt
 tools/sycl-ls.txt
 tools/ocloc-version.txt
