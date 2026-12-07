@@ -43,6 +43,8 @@ fn ocloc_queries_show_the_answer_an_empty_answer_or_the_reason() {
 }
 
 #[test]
-fn the_report_names_every_query() {
+fn the_report_names_every_query_and_fits_its_time() {
     assert_eq!(via(), "ocloc --version; ocloc query OCL_DRIVER_VERSION, NEO_REVISION, IGC_REVISION");
+    let calls = u32::try_from(QUERIES.len() + 1).unwrap();
+    assert!(CHILD_TIMEOUT * calls < REPORT_TIMEOUT);
 }

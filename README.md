@@ -99,7 +99,7 @@ Linux:
 | `icpx` | [Intel oneAPI DPC++](https://github.com/intel/llvm) | `tools/icpx-version.txt` |
 | `intel_gpu_top` | [igt-gpu-tools](https://gitlab.freedesktop.org/drm/igt-gpu-tools) | `tools/intel_gpu_top.txt` |
 
-Windows (all but `xpu-smi` ship with Windows):
+Windows (all but `xpu-smi`, `vulkaninfo`, `sycl-ls` and `ocloc` ship with Windows):
 
 | Tool | From | Collects |
 |---|---|---|
@@ -115,6 +115,9 @@ Windows (all but `xpu-smi` ship with Windows):
 | `logman` | Windows | `kernel/etw-providers.txt` |
 | `whoami` | Windows | `system/id.txt` |
 | `dxdiag` | Windows | `tools/dxdiag/` (`--full`) |
+| `vulkaninfo` | Vulkan runtime or [Vulkan-Tools](https://github.com/KhronosGroup/Vulkan-Tools) | `tools/vulkaninfo.txt` |
+| `sycl-ls` | [Intel oneAPI DPC++](https://github.com/intel/llvm) | `tools/sycl-ls.txt` |
+| `ocloc` | [Intel Graphics Compute Runtime](https://github.com/intel/compute-runtime) or oneAPI | `tools/ocloc-version.txt` |
 
 Related Intel projects:
 
@@ -731,6 +734,9 @@ Notes on the Linux table:
 | default | - | `packages/driverquery.csv` | all loaded drivers with versions and dates |
 | default | - | `packages/umd-versions.txt` | versions of the user-mode graphics, compute and media driver libraries |
 | default | - | `packages/intel-software.txt` | installed Intel graphics software and its version |
+| default | - | `tools/vulkaninfo.txt` | Vulkan loader, drivers and devices |
+| default | - | `tools/sycl-ls.txt` | SYCL platforms and devices |
+| default | - | `tools/ocloc-version.txt` | compute runtime release of the offline compiler |
 | full | - | `tools/dxdiag/` | DirectX diagnostic report |
 | minimal | - | `xpu-smi/discovery.json` | xpu-smi device discovery |
 | default | - | `xpu-smi/topology.txt` | xpu-smi topology matrix |
@@ -766,6 +772,11 @@ Notes on the Windows table:
   (bus 0). A link below its maximum can be power saving at idle; compare under load. A discrete
   Arc GPU sits behind a PCIe switch on its card: Windows reports only the link from that switch to
   the GPU (2.5 GT/s x1), not the slot link, and the file says so in a `link note` line.
+- `tools/vulkaninfo.txt`, `tools/sycl-ls.txt` and `tools/ocloc-version.txt` exist only where the
+  tool is found (PATH or the configuration file). They load the user-mode driver, so they run in a
+  guard group of their own with a 20 s limit. `tools/ocloc-version.txt` has the same
+  `ocloc --version` and `ocloc query` report as the top of `system/gpu-runtime.txt` on Linux (50 s
+  limit); the ocloc of oneAPI 2025.1 rejects `--version`, so there the queries carry the release.
 - `system/gpu-counters.txt` names the processes using the GPU, `dumps/user-crashdumps.txt` lists
   executable names and `packages/intel-software.txt` installed Intel products; user paths and host
   names in them are redacted.
@@ -903,7 +914,7 @@ xe-bug-report-20261110T163000Z.zip
              crash dump listings (Windows)
   packages/  installed GPU stack packages, or the driver list (Windows)
   tools/     clinfo, vainfo, vulkaninfo, eglinfo, the Level Zero enumeration and the other user-mode
-             tools (Linux); dxdiag (Windows, --full only)
+             tools (Linux); vulkaninfo, sycl-ls and ocloc where installed, dxdiag (--full only) (Windows)
   attachments/ <n>-<name>/ the files given with --attach
 ```
 

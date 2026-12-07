@@ -11,7 +11,7 @@ pub mod wer;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::bundle::source::{Gate, GpuDevice, Profile, Source, SourceOptions};
+use crate::bundle::source::{Gate, GpuDevice, Produced, Profile, Source, SourceOptions, Status};
 use crate::bundle::summary::Privilege;
 use crate::redact::Context;
 use crate::units::Bytes;
@@ -19,6 +19,56 @@ use crate::units::Bytes;
 const TIMEOUT_30S: Duration = Duration::from_secs(30);
 const TIMEOUT_60S: Duration = Duration::from_secs(60);
 const TIMEOUT_120S: Duration = Duration::from_secs(120);
+/// Wall-clock limit of the user-mode tools that run as one command (all but ocloc).
+const TOOL_TIMEOUT: Duration = Duration::from_secs(20);
+/// The guard group of the user-mode tools. They load the user-mode driver, so a tool that hangs
+/// on a stuck GPU must cost the other tools, not the host rows.
+const TOOL_GROUP: &str = "usermode";
+
+/// The optional user-mode tools a row is added for only when they are installed; none ships with
+/// Windows. `vulkaninfo` comes with the Vulkan runtime or SDK, `sycl-ls` and `ocloc` with oneAPI.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UserModeTools {
+    pub vulkaninfo: bool,
+    pub sycl_ls: bool,
+    pub ocloc: bool,
+}
+
+impl UserModeTools {
+    /// Which tools the configuration file or PATH provides.
+    #[must_use]
+    pub fn detect() -> Self {
+        let present = |name: &str| crate::procio::find_in_path(name).is_some();
+        Self { vulkaninfo: present("vulkaninfo"), sycl_ls: present("sycl-ls"), ocloc: present("ocloc") }
+    }
+}
+
+/// A user-mode tool row: the tool time limit and the tool guard group.
+fn tool(rel_path: &str, argv: &[&str], why: &'static str) -> Source {
+    command(rel_path, argv, Profile::Default, TOOL_TIMEOUT, why).group(TOOL_GROUP)
+}
+
+/// `tools/ocloc-version.txt`: `ocloc --version` and `ocloc query`, in the tool guard group. The
+/// oneAPI ocloc on Windows may reject `--version`; the queries answer either way.
+fn ocloc_row() -> Source {
+    const REL_PATH: &str = "tools/ocloc-version.txt";
+    Source::builtin(
+        REL_PATH,
+        Box::new(|_reader| {
+            vec![Produced {
+                rel_path: REL_PATH.to_owned(),
+                status: Status::Collected,
+                data: crate::sources::ocloc::report().into_bytes(),
+                reason: String::new(),
+                via: crate::sources::ocloc::via(),
+            }]
+        }),
+        Profile::Default,
+        "compute runtime release of the offline compiler",
+    )
+    .timeout(crate::sources::ocloc::REPORT_TIMEOUT)
+    .group(TOOL_GROUP)
+}
 
 /// A source that runs a program with the given time limit.
 fn command(rel_path: &str, argv: &[&str], profile: Profile, timeout: Duration, why: &'static str) -> Source {
@@ -49,10 +99,11 @@ pub fn table(options: &SourceOptions) -> Vec<Source> {
     let windows_dir = host::windows_dir();
     let program_data = host::program_data_dir(&windows_dir);
     let local_app_data = host::local_app_data_dir();
-    table_for(options, &windows_dir, &program_data, local_app_data.as_deref())
+    table_for(options, &windows_dir, &program_data, local_app_data.as_deref(), UserModeTools::detect())
 }
 
-/// [`table`] with the Windows, ProgramData and local application data directories given.
+/// [`table`] with the Windows, ProgramData and local application data directories and the
+/// installed user-mode tools given.
 // One push per row keeps the table readable and in bundle order.
 #[allow(clippy::vec_init_then_push)]
 fn table_for(
@@ -60,6 +111,7 @@ fn table_for(
     windows_dir: &Path,
     program_data: &Path,
     local_app_data: Option<&Path>,
+    tools: UserModeTools,
 ) -> Vec<Source> {
     let window_ms = events::window_ms(options.since);
     let mut sources = Vec::new();
@@ -398,6 +450,19 @@ DeviceName,DriverVersion,DriverDate,InfName,DeviceID,Manufacturer,IsSigned,Signe
         TIMEOUT_60S,
         "installed Intel graphics software and its version",
     ));
+    if tools.vulkaninfo {
+        sources.push(tool(
+            "tools/vulkaninfo.txt",
+            &["vulkaninfo", "--summary"],
+            "Vulkan loader, drivers and devices",
+        ));
+    }
+    if tools.sycl_ls {
+        sources.push(tool("tools/sycl-ls.txt", &["sycl-ls"], "SYCL platforms and devices"));
+    }
+    if tools.ocloc {
+        sources.push(ocloc_row());
+    }
     sources.push(command(
         "tools/dxdiag/",
         &["dxdiag", "/whql:off", "/t", "{outdir}\\dxdiag.txt"],

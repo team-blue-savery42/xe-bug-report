@@ -38,6 +38,9 @@ dumps/user-crashdumps.txt
 packages/driverquery.csv
 packages/umd-versions.txt
 packages/intel-software.txt
+tools/vulkaninfo.txt
+tools/sycl-ls.txt
+tools/ocloc-version.txt
 tools/dxdiag/
 kernel/
 xpu-smi/discovery.json

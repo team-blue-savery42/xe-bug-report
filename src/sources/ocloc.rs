@@ -2,7 +2,9 @@
 //! `ocloc --version` and `ocloc query`: the offline compiler's own record of its compute runtime
 //! release and the NEO and IGC source revisions it was built from.
 //!
-//! The report is the top of `system/gpu-runtime.txt`.
+//! Linux puts the report at the top of `system/gpu-runtime.txt`; Windows writes it to
+//! `tools/ocloc-version.txt`. `ocloc query` works on both; `--version` exists only in newer
+//! builds (the Linux packages from 2025 have it, the ocloc of oneAPI 2025.1 on Windows rejects it).
 
 use std::fmt::Write as _;
 use std::time::Duration;
@@ -15,6 +17,8 @@ use crate::units::Bytes;
 pub const QUERIES: &[&str] = &["OCL_DRIVER_VERSION", "NEO_REVISION", "IGC_REVISION"];
 /// Wall-clock limit of each `ocloc` call.
 pub const CHILD_TIMEOUT: Duration = Duration::from_secs(10);
+/// Time the whole report gets: `--version` and each query at their limit, and some to spare.
+pub const REPORT_TIMEOUT: Duration = Duration::from_secs(50);
 /// Largest `ocloc` output kept.
 const OUTPUT_MAX: Bytes = Bytes::kib(16);
 /// Largest answer file of one `ocloc query`.

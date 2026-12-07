@@ -89,7 +89,9 @@ fn list_full_names_only_known_paths() {
         assert!(known, "{} is not in tests/golden/windows-sources.txt", row.path);
         assert!(!row.why.is_empty(), "{} has no reason", row.path);
     }
-    for path in golden.iter().filter(|p| !p.starts_with("xpu-smi/")) {
+    // Rows that exist only where their tool is installed, which the runner need not have.
+    let optional = ["tools/vulkaninfo.txt", "tools/sycl-ls.txt", "tools/ocloc-version.txt"];
+    for path in golden.iter().filter(|p| !p.starts_with("xpu-smi/") && !optional.contains(p)) {
         assert!(rows.iter().any(|r| r.path == *path), "{path} is missing from --list --full");
     }
     assert!(rows.iter().any(|r| r.path == "xpu-smi/version.txt"));

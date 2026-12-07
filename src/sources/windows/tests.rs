@@ -6,13 +6,25 @@ use crate::bundle::source::{Content, Keep, Spec};
 use std::path::PathBuf;
 use std::time::Duration;
 
-fn rows(options: &SourceOptions) -> Vec<Source> {
+/// The rows that exist only where their tool is installed.
+const OPTIONAL_TOOL_ROWS: &[&str] = &["tools/vulkaninfo.txt", "tools/sycl-ls.txt", "tools/ocloc-version.txt"];
+
+fn rows_with(options: &SourceOptions, tools: UserModeTools) -> Vec<Source> {
     table_for(
         options,
         Path::new("C:\\Windows"),
         Path::new("C:\\ProgramData"),
         Some(Path::new("C:\\Users\\me\\AppData\\Local")),
+        tools,
     )
+}
+
+fn rows(options: &SourceOptions) -> Vec<Source> {
+    rows_with(options, UserModeTools::default())
+}
+
+fn all_tools() -> UserModeTools {
+    UserModeTools { vulkaninfo: true, sycl_ls: true, ocloc: true }
 }
 
 fn row<'a>(sources: &'a [Source], rel: &str) -> &'a Source {
@@ -32,7 +44,7 @@ fn covers_the_golden_paths_in_order() {
         .lines()
         .filter(|l| !l.starts_with('#') && !l.starts_with("xpu-smi/") && !l.is_empty())
         .collect();
-    let sources = rows(&SourceOptions::default());
+    let sources = rows_with(&SourceOptions::default(), all_tools());
     let paths: Vec<&str> = sources.iter().map(|s| s.rel_path.as_str()).collect();
     for g in &golden {
         assert!(paths.contains(g), "missing {g}");
@@ -80,18 +92,57 @@ fn covers_the_golden_paths_in_order() {
             "packages/driverquery.csv",
             "packages/umd-versions.txt",
             "packages/intel-software.txt",
+            "tools/vulkaninfo.txt",
+            "tools/sycl-ls.txt",
+            "tools/ocloc-version.txt",
             "tools/dxdiag/",
         ]
     );
+    // Without the tools their rows are absent and everything else is unchanged.
+    let without: Vec<String> = rows(&SourceOptions::default()).into_iter().map(|s| s.rel_path).collect();
+    let expected: Vec<&str> = paths.iter().copied().filter(|p| !OPTIONAL_TOOL_ROWS.contains(p)).collect();
+    assert_eq!(without, expected);
+}
+
+#[test]
+fn each_tool_row_follows_its_tool() {
+    let options = SourceOptions::default();
+    for (tools, rel) in [
+        (UserModeTools { vulkaninfo: true, ..UserModeTools::default() }, "tools/vulkaninfo.txt"),
+        (UserModeTools { sycl_ls: true, ..UserModeTools::default() }, "tools/sycl-ls.txt"),
+        (UserModeTools { ocloc: true, ..UserModeTools::default() }, "tools/ocloc-version.txt"),
+    ] {
+        let sources = rows_with(&options, tools);
+        let present: Vec<&str> =
+            sources.iter().map(|s| s.rel_path.as_str()).filter(|p| OPTIONAL_TOOL_ROWS.contains(p)).collect();
+        assert_eq!(present, [rel]);
+    }
+    let sources = rows_with(&options, all_tools());
+    assert_eq!(argv(row(&sources, "tools/vulkaninfo.txt")), ["vulkaninfo", "--summary"]);
+    assert_eq!(argv(row(&sources, "tools/sycl-ls.txt")), ["sycl-ls"]);
+    // The ocloc of oneAPI on Windows rejects --version; the row runs the shared report instead.
+    let ocloc = row(&sources, "tools/ocloc-version.txt");
+    assert!(matches!(ocloc.spec, Spec::Builtin(_)));
+    assert_eq!(ocloc.timeout, crate::sources::ocloc::REPORT_TIMEOUT);
+    for rel in OPTIONAL_TOOL_ROWS {
+        let s = row(&sources, rel);
+        assert_eq!(s.group, "usermode", "{rel}");
+        if *rel != "tools/ocloc-version.txt" {
+            assert_eq!(s.timeout, Duration::from_secs(20), "{rel}");
+        }
+        assert_eq!(s.profile, Profile::Default, "{rel}");
+        assert_eq!(s.gate, Gate::None, "{rel}");
+    }
 }
 
 #[test]
 fn every_row_is_described_and_unique() {
-    let sources = rows(&SourceOptions::default());
+    let sources = rows_with(&SourceOptions::default(), all_tools());
     for s in &sources {
         assert!(!s.why.is_empty(), "{}", s.rel_path);
         assert!(!s.rel_path.starts_with('/') && !s.rel_path.contains('\\'), "{}", s.rel_path);
-        assert_eq!(s.group, "host");
+        let group = if OPTIONAL_TOOL_ROWS.contains(&s.rel_path.as_str()) { "usermode" } else { "host" };
+        assert_eq!(s.group, group, "{}", s.rel_path);
     }
     let mut paths: Vec<_> = sources.iter().map(|s| s.rel_path.clone()).collect();
     paths.sort();
