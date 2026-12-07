@@ -115,6 +115,7 @@ Windows (all but `xpu-smi`, `vulkaninfo`, `sycl-ls` and `ocloc` ship with Window
 | `logman` | Windows | `kernel/etw-providers.txt` |
 | `whoami` | Windows | `system/id.txt` |
 | `dxdiag` | Windows | `tools/dxdiag/` (`--full`) |
+| `wpr` | Windows | `tools/gpu-trace.*` (`--trace`) |
 | `vulkaninfo` | Vulkan runtime or [Vulkan-Tools](https://github.com/KhronosGroup/Vulkan-Tools) | `tools/vulkaninfo.txt` |
 | `sycl-ls` | [Intel oneAPI DPC++](https://github.com/intel/llvm) | `tools/sycl-ls.txt` |
 | `ocloc` | [Intel Graphics Compute Runtime](https://github.com/intel/compute-runtime) or oneAPI | `tools/ocloc-version.txt` |
@@ -135,7 +136,7 @@ Collect GPU diagnostics into a redacted zip bundle
 
 Usage: xe-bug-report [--output <file>] [--device <bdf,...>] [--minimal | --full] [--samples <n>]
        [--since <duration>] [--no-redact] [--list] [--json] [--xpu-smi <path>] [--timeout <seconds>]
-       [--pid <pid,...>] [--probe] [--attach <path>]... [--verbose]
+       [--pid <pid,...>] [--probe] [--attach <path>]... [--trace <seconds>] [--verbose]
        xe-bug-report --version | -v
        xe-bug-report --help | -h
 
@@ -154,6 +155,7 @@ Options:
       --pid <pid,...>      Processes to describe: GPU libraries mapped, GPU environment, thread states (Linux; comma-separated)
       --probe              Check that each GPU completes a small memory fill; submits work to the GPU (Linux)
       --attach <path>      A file or directory to include under attachments/ (repeatable; text is redacted, binary files are not)
+      --trace <seconds>    Record a GPU event trace (WPR) for 5 to 120 s while you reproduce the problem (Windows; elevated)
       --verbose            Log progress to stderr and list every source that was not collected completely
   -v, --version            Print the version and exit
   -h, --help               Print help
@@ -195,6 +197,12 @@ Windows, from an elevated prompt, with the last 24 hours of events:
 
 ```text
 xe-bug-report.exe --since 24h --output C:\Temp\gpu_debug.zip
+```
+
+Windows, recording a GPU trace for 60 seconds while a hang or TDR is reproduced:
+
+```text
+xe-bug-report.exe --trace 60
 ```
 
 Details of the options:
@@ -244,6 +252,21 @@ Details of the options:
   without NUL bytes) are redacted like every other text; anything else is stored as it is. Each
   file has its own manifest entry. A path that does not exist is an error that names it. Works on
   Linux and Windows.
+- `--trace` records a Windows Performance Recorder trace with the built-in `GPU` profile and the
+  `Video` profile at its light detail level for the given number of seconds (5 to 120) before the
+  collection starts (Windows only; refused on Linux). Reproduce the hang, TDR or stutter while it
+  records; stderr says when the recording starts and stops, and Ctrl+C ends the recording early
+  instead of ending the run. The bundle gets `tools/gpu-trace.txt` (the `wpr` calls, their output
+  and how long it recorded) and `tools/gpu-trace.etl` for GPUView or Windows Performance Analyzer.
+  WPR needs an elevated prompt; without one both rows are `skipped` with `elevated`, and a line on
+  stderr says that no trace is recorded before the collection starts. A `wpr -stop` that fails is
+  followed by `wpr -cancel`, so no session is left recording. The `GPU` profile also records
+  system calls, context switches and their stacks, so the size follows how busy the system is more
+  than the duration: an idle desktop adds about 1.5 MiB a second after the first 110 MiB (120 s
+  stay under the archive limit), a busy one can pass 512 MiB in 15 s. A trace larger than 512 MiB
+  is not put in the archive: it is kept next to it as `<output>` with the extension `.etl`, and the
+  log says so.
+  `--timeout` is extended by the recording time and four minutes for WPR to start and stop.
 - `--timeout` is the number of seconds for the whole run (default 600, `0` disables the deadline).
 - `--json` prints the result as JSON on stdout instead of the report (below), and nothing else: the
   per-access breakdown is then only in the manifest (`gate` and `reason`).
@@ -739,6 +762,8 @@ Notes on the Linux table:
 | default | - | `tools/vulkaninfo.txt` | Vulkan loader, drivers and devices |
 | default | - | `tools/sycl-ls.txt` | SYCL platforms and devices |
 | default | - | `tools/ocloc-version.txt` | compute runtime release of the offline compiler |
+| minimal | elevated | `tools/gpu-trace.txt` | the WPR calls of --trace, their output and how long the recording ran |
+| minimal | elevated | `tools/gpu-trace.etl` | WPR GPU and light Video trace of --trace, for GPUView or Windows Performance Analyzer |
 | full | - | `tools/dxdiag/` | DirectX diagnostic report |
 | minimal | - | `xpu-smi/discovery.json` | xpu-smi device discovery |
 | default | - | `xpu-smi/topology.txt` | xpu-smi topology matrix |
@@ -752,6 +777,7 @@ Notes on the Linux table:
 Notes on the Windows table:
 
 - Event queries use the `--since` window (72 hours by default).
+- `tools/gpu-trace.txt` and `tools/gpu-trace.etl` exist only with `--trace`, whatever the profile.
 - `kernel/System.evtx` is an identifying binary source: it is collected only with `--full` and
   `--no-redact`.
 - Output of `systeminfo`, `pnputil` and `wevtutil`, which print in the OEM code page when piped, is
@@ -820,7 +846,7 @@ and the manifest `gate` entry use these five names:
 | `device_access` | membership of the 'render' group, or root | the `xpu-smi` queries, `clinfo`, `vainfo`, `vulkaninfo`, `eglinfo`, `sycl-ls`, `intel_gpu_top`, the Level Zero enumeration (`tools/level-zero.txt`), the `--probe` fill |
 | `root` | root | debugfs, coredumps, the i915 error state, firmware crash logs, the `igsc` firmware versions, the SELinux audit log, `drm-ras` counters, owner-only sysfs attributes, most `xe` module parameters, the `drm.debug` mask, DMI serial numbers, `iclg` crash logs, the detailed `xpu-smi discovery` (DMI tables), other users' DRM clients, and the environment, libraries and wait channels of another user's `--pid` process (the process's own user can read them too) |
 | `sys_admin` | root or CAP_SYS_ADMIN | PCI configuration space beyond the first 64 bytes: `lspci -vvv` link and AER detail, `lspci -xxxx`; `/proc/iomem` addresses |
-| `elevated` | an elevated (Administrator) prompt | Windows: `dumps/listings.txt`, `dumps/wer-kernel-reports.txt`, `system/power-requests.txt`, `system/bcdedit.txt` |
+| `elevated` | an elevated (Administrator) prompt | Windows: `dumps/listings.txt`, `dumps/wer-kernel-reports.txt`, `system/power-requests.txt`, `system/bcdedit.txt`, the `--trace` recording |
 
 The report prints one line per missing access with the text above (`needs root: 4 not collected,
 2 partial`) and ends with `Re-run with sudo for the full bundle.` (`Re-run from an elevated prompt for
@@ -879,6 +905,8 @@ Collected as written; review before sharing:
 - binary files given with `--attach` (anything that is not UTF-8 text without NUL bytes, such as a
   SPIR-V module or a compiled kernel): stored as they are, never redacted. File and directory names
   under `attachments/` are kept (characters outside `[A-Za-z0-9._-]` become `_`) and not redacted;
+- the `--trace` recording (`tools/gpu-trace.etl`): system-wide kernel and GPU events of the
+  recording window, including the names and ids of every process that ran, as WPR wrote them;
 - device coredumps (`dumps/<dev>/devcoredump-N.txt`): GPU engine and VM state, command stream
   snapshots, context images and the name and pid of the faulting process, as the driver wrote them
   (up to 32 MiB);
@@ -928,7 +956,8 @@ xe-bug-report-20261110T163000Z.zip
              crash dump listings (Windows)
   packages/  installed GPU stack packages, or the driver list (Windows)
   tools/     clinfo, vainfo, vulkaninfo, eglinfo, the Level Zero enumeration and the other user-mode
-             tools (Linux); vulkaninfo, sycl-ls and ocloc where installed, dxdiag (--full only) (Windows)
+             tools (Linux); vulkaninfo, sycl-ls and ocloc where installed, the --trace recording,
+             dxdiag (--full only) (Windows)
   attachments/ <n>-<name>/ the files given with --attach
 ```
 
@@ -1111,15 +1140,19 @@ A GPU problem often comes with a hung driver, and a hung read must not hang the 
   on a wedged GPU. A child in uninterruptible sleep in the driver cannot be killed (see below); the
   collector stops waiting for it about 2 seconds after the kill. `tools/level-zero.txt` loads the
   driver the same way, in a child of its own that submits nothing and is killed after 15 seconds.
+- `--trace` waits for the recording before the collection and bounds `wpr -start` (60 seconds) and
+  `wpr -stop` (3 minutes). While it records and stops, Ctrl+C and Ctrl+Break are caught: they end
+  the recording early, so a system-wide WPR session is never left running by an interrupted run.
 - If the main thread is stuck somewhere no limit covers, a backstop thread ends the process with
   exit code 124 sixty seconds after the deadline, after removing `<output>.partial`.
 - A child process in uninterruptible kernel sleep cannot be killed. After a backstop exit, children
   are not tracked: on Linux a child may keep running; on Windows children are in a kill-on-close
   job that normally ends with the process, but one that escaped the job (it was started in the
   instant between spawn and assignment) may outlive the exit.
-- There is no signal handler. SIGTERM, SIGINT or SIGHUP end the process at once and leave
-  `<output>.partial` (and a command output directory in the temporary directory) behind. An
-  incomplete archive is never renamed into place: delete the `.partial` file and run again.
+- There is no signal handler, except the Ctrl+C handler of `--trace` while it records. SIGTERM,
+  SIGINT or SIGHUP end the process at once and leave `<output>.partial` (and a command output
+  directory in the temporary directory) behind. An incomplete archive is never renamed into place:
+  delete the `.partial` file and run again.
 - The report goes to stdout. `--json` replaces it with the JSON result and prints nothing else;
   stderr carries only errors, warnings and, with `--verbose`, progress.
 
@@ -1132,6 +1165,7 @@ A GPU problem often comes with a hung driver, and a hung read must not hang the 
 | a source is `timed_out`, later ones `an earlier read in this group did not return` | The device or its sysfs/debugfs hung. That is itself the finding; check `kernel/kmsg.txt` for resets and timeouts. |
 | `<path> already exists` (exit 1) | The tool never overwrites. Choose another `--output` or remove the file. |
 | `No Intel GPU with PCI address ... was found` (exit 1) | Check the address with `lspci -nn` and write it as `dddd:bb:dd.f`; or drop `--device`. |
+| `wpr -start` fails in `tools/gpu-trace.txt` | Another WPR session is usually recording. Stop it with `wpr -cancel` (or save it with `wpr -stop <file>`) and run again. |
 | `the collection did not finish in time` (exit 124) | The backstop fired. Re-run with `--minimal`, a larger `--timeout`, or `--timeout 0`. |
 | a `<output>.partial` file is left | The run was killed by a signal. Delete it and run again. |
 | `--since` finds nothing | `no kernel messages in the last <window>` is a result, not an error: the kernel logged nothing in that window. |
@@ -1146,10 +1180,10 @@ Other tools that complement the bundle:
 - The Intel System Support Utility (SSU, from Intel's download center) writes the system report
   Intel customer support usually asks for, on Windows and Linux. Attaching both answers the
   questions of either side.
-- For a GPU hang or timeout detection and recovery (TDR) on Windows, record a trace while
-  reproducing it: `wpr -start GPU -start Video -filemode`, reproduce, then
-  `wpr -stop gpu-hang.etl`, and open the trace in GPUView or Windows Performance Analyzer. The
-  bundle's `kernel/etw-providers.txt` lists the providers such a trace can record.
+- For a GPU hang or timeout detection and recovery (TDR) on Windows, `--trace <seconds>` records a
+  WPR trace while the problem is reproduced (see [Usage](#usage)); open `tools/gpu-trace.etl` in
+  GPUView or Windows Performance Analyzer. The bundle's `kernel/etw-providers.txt` lists the
+  providers such a trace can record.
 
 ## Development
 

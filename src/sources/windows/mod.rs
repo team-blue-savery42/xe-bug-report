@@ -6,6 +6,7 @@ pub mod gpus;
 pub mod host;
 pub mod listings;
 pub mod scripts;
+pub mod trace;
 pub mod wer;
 
 use std::path::Path;
@@ -476,6 +477,9 @@ DeviceName,DriverVersion,DriverDate,InfName,DeviceID,Manufacturer,IsSigned,Signe
     }
     if tools.ocloc {
         sources.push(ocloc_row());
+    }
+    if let Some(recording) = &options.trace {
+        sources.extend(trace::sources(recording, elevated));
     }
     sources.push(command(
         "tools/dxdiag/",

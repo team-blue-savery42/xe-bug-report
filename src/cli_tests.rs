@@ -353,6 +353,20 @@ fn probe_is_off_unless_asked() {
 }
 
 #[test]
+fn trace_takes_seconds_in_range_on_windows_only() {
+    assert_eq!(parse(&[]).unwrap().trace, None);
+    for bad in ["4", "121", "0", "ten"] {
+        let (message, _) = usage_message(&["--trace", bad]);
+        assert!(message.contains("--trace"), "{bad}: {message}");
+    }
+    if cfg!(windows) {
+        assert_eq!(parse(&["--trace", "30"]).unwrap().trace, Some(Duration::from_secs(30)));
+    } else {
+        assert_eq!(usage_message(&["--trace", "30"]).0, "--trace is supported on Windows only");
+    }
+}
+
+#[test]
 fn attach_is_repeatable_and_keeps_the_order() {
     assert!(parse(&[]).unwrap().attachments.is_empty());
     let args = parse(&["--attach", "b.spv", "--attach=dump dir", "--attach", "a,b"]).unwrap();

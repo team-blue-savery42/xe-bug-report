@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use xe_bug_report::bundle::collect::remove_outstanding_temp_dirs;
 use xe_bug_report::bundle::manifest::json_text;
+use xe_bug_report::bundle::source::TraceRecording;
 use xe_bug_report::bundle::summary::{
     JSON_INDENT, display_path, format_report, format_source_list, json_error, json_result,
 };
@@ -20,6 +21,7 @@ use xe_bug_report::bundle::writer::{
 };
 use xe_bug_report::cli::{self, Args, CliExit, USAGE_HINT};
 use xe_bug_report::guard::Guard;
+use xe_bug_report::procio::PrivateTempDir;
 use xe_bug_report::procio::{find_in_path, set_tool_locations};
 use xe_bug_report::redact::Rules;
 use xe_bug_report::{GpuDevice, SourceOptions, config, diag, sources};
@@ -136,9 +138,47 @@ fn enumerate_gpus() -> Vec<GpuDevice> {
     found.unwrap_or_default()
 }
 
-/// `--timeout` as an absolute deadline; None when it is disabled or too far away to represent.
+/// `--timeout` as an absolute deadline, extended by the `--trace` recording and the time WPR needs
+/// to start and stop; None when it is disabled or too far away to represent.
 fn deadline_of(args: &Args) -> Option<Instant> {
-    args.timeout.and_then(|timeout| Instant::now().checked_add(timeout))
+    let trace = args.trace.map_or(Duration::ZERO, |recording| recording.saturating_add(cli::TRACE_OVERHEAD));
+    args.timeout.and_then(|timeout| Instant::now().checked_add(timeout.saturating_add(trace)))
+}
+
+/// The `--trace` recording, made before the collection so the collection's own work is not in it.
+/// The directory holds the `.etl` until the archive is written. `--list` records nothing and still
+/// shows the rows.
+fn trace_for(args: &Args, output: &Path) -> (Option<PrivateTempDir>, Option<TraceRecording>) {
+    match args.trace {
+        None => (None, None),
+        Some(_) if args.list => (None, Some(TraceRecording::default())),
+        Some(duration) => record_trace(duration, output),
+    }
+}
+
+#[cfg(windows)]
+fn record_trace(duration: Duration, output: &Path) -> (Option<PrivateTempDir>, Option<TraceRecording>) {
+    use xe_bug_report::sources::windows::trace;
+
+    let dir = match PrivateTempDir::create("xe-bug-report-trace-") {
+        Ok(dir) => dir,
+        Err(error) => {
+            let log = format!("not recorded: no temporary directory: {error}\n");
+            return (None, Some(TraceRecording { log, etl: None }));
+        }
+    };
+    let mut recording = trace::record(duration, dir.path(), |text| err(&format!("{ERROR_PREFIX}{text}\n")));
+    trace::keep_oversize(&mut recording, output);
+    (Some(dir), Some(recording))
+}
+
+/// `--trace` is refused on other systems when the arguments are parsed.
+#[cfg(not(windows))]
+const fn record_trace(
+    _duration: Duration,
+    _output: &Path,
+) -> (Option<PrivateTempDir>, Option<TraceRecording>) {
+    (None, None)
 }
 
 /// How long the backstop waits for its message to reach stderr before it exits anyway.
@@ -219,6 +259,7 @@ fn run(args: &Args) -> i32 {
     if let Err(error) = cli::check_attachments(&args.attachments, inspect) {
         return fail(args.json, &error.to_string());
     }
+    let (_trace_dir, trace) = trace_for(args, &output);
     let options = SourceOptions {
         profile: args.profile,
         devices,
@@ -228,6 +269,7 @@ fn run(args: &Args) -> i32 {
         samples: args.samples,
         since: args.since,
         xpu_smi: resolve_xpu_smi(args.xpu_smi.as_deref()),
+        trace,
     };
 
     if args.list {

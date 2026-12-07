@@ -400,6 +400,15 @@ pub struct GpuDevice {
     pub os_path: String,
 }
 
+/// A `--trace` recording made before the collection (Windows).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TraceRecording {
+    /// The `wpr` calls with their output, and how long the recording ran.
+    pub log: String,
+    /// The recorded `.etl` file; None when there is none to include.
+    pub etl: Option<PathBuf>,
+}
+
 /// What the sources depend on.
 #[derive(Debug, Clone, Default)]
 pub struct SourceOptions {
@@ -418,4 +427,6 @@ pub struct SourceOptions {
     pub since: Option<Duration>,
     /// The xpu-smi executable; None when not found.
     pub xpu_smi: Option<PathBuf>,
+    /// `--trace`: the GPU trace recorded before the collection (Windows).
+    pub trace: Option<TraceRecording>,
 }
