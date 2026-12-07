@@ -38,21 +38,26 @@ fn main() {
     if let Some(arg) = std::env::args_os().nth(1) {
         use xe_bug_report::sources::linux::{level_zero_info, liveness};
         if arg == liveness::CHILD_ARG {
-            level_zero_child(liveness::child_main);
+            level_zero_child(liveness::child_main, || !liveness::work_pending());
         }
         if arg == level_zero_info::CHILD_ARG {
-            level_zero_child(level_zero_info::child_main);
+            level_zero_child(level_zero_info::child_main, || false);
         }
     }
     std::process::exit(real_main());
 }
 
 /// A Level Zero child (the `--probe` fill of `sources::linux::liveness`, the enumeration of
-/// `sources::linux::level_zero_info`): writes its report to stdout and ends with `_exit`, so a
-/// driver whose exit handlers hang on a wedged GPU cannot keep it alive.
+/// `sources::linux::level_zero_info`): writes its report to stdout, then ends through the normal
+/// process exit when `exit_cleanly` says the driver has nothing left on the GPU (its exit handlers
+/// then stop the runtime's engine batches), else with `_exit`, so a driver whose exit handlers hang
+/// on a wedged GPU cannot keep it alive. The enumeration submits no work and keeps `_exit`.
 #[cfg(target_os = "linux")]
-fn level_zero_child(child_main: fn(&mut dyn Write) -> i32) -> ! {
+fn level_zero_child(child_main: fn(&mut dyn Write) -> i32, exit_cleanly: fn() -> bool) -> ! {
     let code = child_main(&mut std::io::stdout().lock());
+    if exit_cleanly() {
+        std::process::exit(code)
+    }
     xe_bug_report::sys::unix::exit_immediately(code)
 }
 

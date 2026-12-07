@@ -28,9 +28,18 @@
 //!
 //! The `copy` line comes after the compute steps, only when they all succeeded; with an ordinal,
 //! the [`COPY_STEPS`] follow.
+//!
+//! When every fill completed, the child ends through the normal process exit, which runs the
+//! compute runtime's exit handlers: they stop the batches the runtime keeps running on each engine
+//! it used (direct submission). Ended with `_exit` instead, those batches still run when the kernel
+//! tears down the address space; on an Arc Pro B70 (xe, compute runtime 26.35) each probe then
+//! caused page faults and engine CAT errors on the compute and copy engines, and the next probe
+//! found the copy engine in reset. When a fill is still pending, [`work_pending`] is set and the
+//! child ends with `_exit`, so exit handlers that wait for the GPU cannot keep it alive.
 
 use std::fmt::Write as _;
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::bundle::collect::crash_reason;
@@ -80,6 +89,15 @@ const QUEUE_GROUPS_STEP: &str = "zeDeviceGetCommandQueueGroupProperties";
 /// A text field of a protocol line: tabs and line breaks become blanks.
 fn field(text: &str) -> String {
     text.replace(['\t', '\n', '\r'], " ")
+}
+
+/// Set when the child leaves a fill pending (its list, memory and context forgotten).
+static WORK_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Whether the child left a fill pending, so the driver's exit handlers may wait for the GPU.
+#[must_use]
+pub fn work_pending() -> bool {
+    WORK_PENDING.load(Ordering::Relaxed)
 }
 
 /// Writes one protocol line and flushes it, so a kill loses nothing written before.
@@ -197,7 +215,8 @@ fn probe_device(ze: &LevelZero, driver: Driver, device: Device, id: &str, out: &
         if completed && healthy { copy_fill(ze, &context, device, &memory, id, out) } else { completed };
     if !settled {
         // A fill may still be pending: destroying the list or freeing its memory could wait for
-        // it. They are left to the process exit, which does not run the driver's exit handlers.
+        // it. They are left to the process exit, which then skips the driver's exit handlers.
+        WORK_PENDING.store(true, Ordering::Relaxed);
         std::mem::forget(list);
         std::mem::forget(memory);
         std::mem::forget(context);
@@ -255,6 +274,7 @@ fn copy_fill(
     let started = Instant::now();
     let completed = emit_step(out, id, COPY_STEPS[2], list.host_synchronize(sync_timeout_ns()), started);
     if !completed {
+        WORK_PENDING.store(true, Ordering::Relaxed);
         std::mem::forget(list);
     }
     completed
