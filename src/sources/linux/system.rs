@@ -158,6 +158,21 @@ pub fn any_render_node_accessible() -> bool {
         .any(|e| can_read_write(&e.path()))
 }
 
+/// Whether this process can open a management engine interface node (`/dev/mei*`), as `igsc` must.
+///
+/// The node itself is never opened. True when there is no such node at all: the tool then says it
+/// found no device, which is not a missing privilege.
+pub fn any_mei_node_accessible() -> bool {
+    let Ok(entries) = fs::read_dir("/dev") else {
+        return true;
+    };
+    let mut nodes = entries
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("mei"))
+        .peekable();
+    nodes.peek().is_none() || nodes.any(|e| can_read_write(&e.path()))
+}
+
 /// The `.txt` of one-line `label: value` probes, one per file.
 pub fn probe_builtin(reader: &dyn Reader, rel_path: &str, probes: &[Probe]) -> Vec<Produced> {
     let mut text = String::new();

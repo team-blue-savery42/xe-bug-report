@@ -13,6 +13,7 @@ pub mod drm_ras;
 pub mod extract;
 pub mod gpus;
 pub mod identity;
+pub mod igsc;
 pub mod kmsg;
 pub mod liveness;
 pub mod origin;
@@ -54,6 +55,8 @@ const TOOL_GROUP: &str = "usermode";
 const USER_FILES_GROUP: &str = "user-files";
 /// The guard group of the scan for processes that hold the GPU open.
 const CLIENTS_GROUP: &str = "drm-clients";
+/// The guard group of the GPU firmware tool, which talks to the GPU's management engine.
+const IGSC_GROUP: &str = "igsc";
 /// The guard group of the Level Zero liveness probe.
 const PROBE_GROUP: &str = "probe";
 /// Time a `--pid` source gets: up to a few hundred small reads of the process's `/proc` files.
@@ -635,8 +638,8 @@ fn device_sources(options: &SourceOptions) -> Vec<Source> {
 /// recorded: the management engine attributes of the GPU, the backlight of a panel on the GPU and
 /// the usage statistics of the processes that hold it open can each resume a runtime-suspended
 /// device.
-fn late_host_sources() -> Vec<Source> {
-    vec![
+fn late_host_sources(tools: &Tools) -> Vec<Source> {
+    let mut out = vec![
         builtin(
             "system/platform-devices.txt",
             |reader| platform::platform_devices(reader, Path::new(SYSFS), "system/platform-devices.txt"),
@@ -657,7 +660,23 @@ fn late_host_sources() -> Vec<Source> {
         )
         .gate(Gate::Root)
         .group(CLIENTS_GROUP),
-    ]
+    ];
+    // The firmware tool talks to the GPU's management engine interface, which can wake the device.
+    if tools.igsc {
+        out.push(
+            builtin(
+                "system/igsc.txt",
+                |_| igsc::igsc_versions("system/igsc.txt"),
+                Profile::Default,
+                "GSC firmware, firmware data and option ROM versions of each discrete GPU.",
+            )
+            .gate(Gate::Root)
+            .available(system::any_mei_node_accessible)
+            .timeout(igsc::SOURCE_TIMEOUT)
+            .group(IGSC_GROUP),
+        );
+    }
+    out
 }
 
 /// The `--pid` sources: one directory per process, read through a guard group of its own (its
@@ -902,7 +921,7 @@ pub fn table(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
     let mut all = system_sources();
     all.extend(kernel_sources(options));
     all.extend(device_sources(options));
-    all.extend(late_host_sources());
+    all.extend(late_host_sources(tools));
     all.extend(process_sources(options));
     all.extend(pci_sources(options));
     all.extend(packages::package_sources(tools));
