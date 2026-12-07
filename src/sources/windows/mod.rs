@@ -256,7 +256,7 @@ DeviceName,DriverVersion,DriverDate,InfName,DeviceID,Manufacturer,IsSigned,Signe
                 "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}",
                 "/s",
             ],
-            Profile::Default,
+            Profile::Full,
             TIMEOUT_30S,
             "display device class registry key",
         )
@@ -270,7 +270,7 @@ DeviceName,DriverVersion,DriverDate,InfName,DeviceID,Manufacturer,IsSigned,Signe
             TIMEOUT_30S,
             "DirectX adapters as DXGI sees them: driver version, memory, ids",
         )
-        .cap(Bytes::mib(2)),
+        .cap(Bytes::mib(1)),
     );
     sources.push(command(
         "devices/gpu-preference-registry.txt",
@@ -409,7 +409,7 @@ DeviceName,DriverVersion,DriverDate,InfName,DeviceID,Manufacturer,IsSigned,Signe
             Profile::Default,
             "device and driver installation log",
         )
-        .cap(Bytes::mib(4))
+        .cap(Bytes::mib(1))
         .tail(),
     );
 

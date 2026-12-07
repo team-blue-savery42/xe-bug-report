@@ -175,7 +175,6 @@ fn profiles_are_as_documented() {
     for rel in [
         "system/systeminfo.txt",
         "devices/pnputil-drivers.txt",
-        "devices/display-class-registry.txt",
         "kernel/application-events.txt",
         "kernel/setupapi.dev.log",
         "dumps/listings.txt",
@@ -207,6 +206,7 @@ fn profiles_are_as_documented() {
         assert_eq!(profile(rel), Profile::Default, "{rel}");
     }
     assert_eq!(profile("kernel/"), Profile::Full);
+    assert_eq!(profile("devices/display-class-registry.txt"), Profile::Full);
     assert_eq!(profile("tools/dxdiag/"), Profile::Full);
 }
 
@@ -261,7 +261,7 @@ fn timeouts_caps_and_flags_are_as_documented() {
     ] {
         assert_eq!(t(rel), Duration::from_secs(10), "{rel}");
     }
-    assert_eq!(row(&sources, "devices/directx-registry.txt").max_bytes, Bytes::mib(2));
+    assert_eq!(row(&sources, "devices/directx-registry.txt").max_bytes, Bytes::mib(1));
     for rel in ["devices/intel-igfx-registry-machine.txt", "devices/intel-igfx-registry-user.txt"] {
         assert_eq!(row(&sources, rel).max_bytes, Bytes::mib(1), "{rel}");
     }
@@ -273,7 +273,7 @@ fn timeouts_caps_and_flags_are_as_documented() {
     assert_eq!(evtx.content, Content::Binary);
     assert!(evtx.identifying);
     let setupapi = row(&sources, "kernel/setupapi.dev.log");
-    assert_eq!(setupapi.max_bytes, Bytes::mib(4));
+    assert_eq!(setupapi.max_bytes, Bytes::mib(1));
     assert_eq!(setupapi.keep, Keep::Tail);
     match &setupapi.spec {
         Spec::File { path } => {

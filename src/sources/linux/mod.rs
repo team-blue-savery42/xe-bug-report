@@ -623,6 +623,20 @@ fn device_sources(options: &SourceOptions) -> Vec<Source> {
         );
     }
     for device in &options.devices {
+        let rel_dir = format!("devices/{}/guc-log/", device.bdf.dir_name());
+        let (dir, bdf) = (rel_dir.clone(), device.bdf);
+        out.push(
+            builtin(
+                &rel_dir,
+                move |reader| debugfs::guc_log_builtin(reader, Path::new(debugfs::DEBUGFS_DRI), &dir, &bdf),
+                Profile::Full,
+                "GuC firmware log of each GT (up to 4 MiB each).",
+            )
+            .gate(Gate::Root)
+            .group(&device_group(device)),
+        );
+    }
+    for device in &options.devices {
         let dir_rel = format!("dumps/{}/", device.bdf.dir_name());
         let (dir, bdf, os_path) = (dir_rel.clone(), device.bdf, device.os_path.clone());
         out.push(

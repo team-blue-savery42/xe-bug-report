@@ -175,7 +175,8 @@ const UC_FILES: &[&str] = &["guc_info", "huc_info", "gsc_info", "guc_pc"];
 
 /// The debugfs files to read, relative to the device's `dri` directory; `*` matches within one
 /// component. The GT files are looked for in `gt*/` and in `tile*/gt*/`, because the driver has
-/// used both layouts; an absent one is skipped. The GuC log is the largest file and comes last.
+/// used both layouts; an absent one is skipped. The GuC log is not here: see
+/// [`guc_log_patterns`].
 pub fn debugfs_patterns() -> Vec<String> {
     let mut patterns: Vec<String> = DEVICE_FILES.iter().map(|n| (*n).to_owned()).collect();
     patterns.extend(TILE_FILES.iter().map(|n| format!("tile*/{n}")));
@@ -183,9 +184,14 @@ pub fn debugfs_patterns() -> Vec<String> {
         patterns.extend(GT_FILES.iter().map(|n| format!("{gt}/{n}")));
         patterns.extend(UC_FILES.iter().map(|n| format!("{gt}/uc/{n}")));
     }
-    patterns.push("gt*/uc/guc_log".to_owned());
-    patterns.push("tile*/gt*/uc/guc_log".to_owned());
     patterns
+}
+
+/// The GuC log of each GT, in both layouts. At up to [`GUC_LOG_MAX`] per GT it is the largest
+/// debugfs file, so it is a source of its own in the `full` profile.
+#[must_use]
+pub fn guc_log_patterns() -> Vec<String> {
+    vec!["gt*/uc/guc_log".to_owned(), "tile*/gt*/uc/guc_log".to_owned()]
 }
 
 /// The entries of `dir` that one pattern component selects, sorted. Denied names are never
@@ -269,15 +275,55 @@ pub fn find_debugfs_dir(reader: &dyn Reader, dri_root: &Path, bdf: &PciAddress) 
     DebugfsLookup::NotFound
 }
 
-/// The allowlisted debugfs files of one device: one artifact per file named by its path below
-/// `rel_dir` (Collected, Truncated, Skipped `needs root`, or Failed), or a single Skipped artifact
-/// named `rel_dir` when debugfs is not mounted, not readable, has no directory for the device or
-/// none of the listed files exists.
+/// The allowlisted debugfs files of one device ([`debugfs_patterns`]): one artifact per file named
+/// by its path below `rel_dir` (Collected, Truncated, Skipped `needs root`, or Failed), or a single
+/// Skipped artifact named `rel_dir` when debugfs is not mounted, not readable, has no directory for
+/// the device or none of the listed files exists.
 pub fn debugfs_builtin(
     reader: &dyn Reader,
     dri_root: &Path,
     rel_dir: &str,
     bdf: &PciAddress,
+) -> Vec<Produced> {
+    let files = DebugfsFiles {
+        patterns: debugfs_patterns(),
+        cap: DEBUGFS_FILE_MAX,
+        none_reason: "none of the listed debugfs files exists for this driver",
+    };
+    read_debugfs_files(reader, dri_root, rel_dir, bdf, &files)
+}
+
+/// The GuC log of each GT of one device ([`guc_log_patterns`]), like [`debugfs_builtin`].
+pub fn guc_log_builtin(
+    reader: &dyn Reader,
+    dri_root: &Path,
+    rel_dir: &str,
+    bdf: &PciAddress,
+) -> Vec<Produced> {
+    let files = DebugfsFiles {
+        patterns: guc_log_patterns(),
+        cap: GUC_LOG_MAX,
+        none_reason: "the driver has no GuC log in debugfs",
+    };
+    read_debugfs_files(reader, dri_root, rel_dir, bdf, &files)
+}
+
+/// A set of debugfs files to read: the patterns, the size cap of each file and the reason when
+/// none of them exists.
+struct DebugfsFiles {
+    patterns: Vec<String>,
+    cap: Bytes,
+    none_reason: &'static str,
+}
+
+/// The files of `files` below the device's debugfs directory, as artifacts named by their path
+/// below `rel_dir`.
+fn read_debugfs_files(
+    reader: &dyn Reader,
+    dri_root: &Path,
+    rel_dir: &str,
+    bdf: &PciAddress,
+    files: &DebugfsFiles,
 ) -> Vec<Produced> {
     let dir = match find_debugfs_dir(reader, dri_root, bdf) {
         DebugfsLookup::Error(e) => {
@@ -289,20 +335,18 @@ pub fn debugfs_builtin(
         DebugfsLookup::Found(dir) => dir,
     };
     let mut out = Vec::new();
-    for pattern in debugfs_patterns() {
-        let mut files = Vec::new();
-        expand_pattern(&dir, Path::new(""), &pattern, &mut files);
-        for rel in files {
-            let cap =
-                if rel.file_name().is_some_and(|n| n == "guc_log") { GUC_LOG_MAX } else { DEBUGFS_FILE_MAX };
+    for pattern in &files.patterns {
+        let mut found = Vec::new();
+        expand_pattern(&dir, Path::new(""), pattern, &mut found);
+        for rel in found {
             let name = format!("{rel_dir}{}", rel.to_string_lossy());
-            if let Some(produced) = from_read(name, read_head(reader, &dir.join(&rel), cap)) {
+            if let Some(produced) = from_read(name, read_head(reader, &dir.join(&rel), files.cap)) {
                 out.push(produced);
             }
         }
     }
     if out.is_empty() {
-        return vec![skipped(rel_dir, "none of the listed debugfs files exists for this driver")];
+        return vec![skipped(rel_dir, files.none_reason)];
     }
     out
 }
