@@ -10,22 +10,24 @@ fn paths(tools: &Tools) -> Vec<String> {
 
 #[test]
 fn only_installed_package_managers_get_sources() {
-    let debian = Tools { dpkg: true, ..Tools::default() };
+    let debian = Tools { dpkg: true, apt_cache: true, ..Tools::default() };
     assert_eq!(
         paths(&debian),
         [
             "packages/dpkg.txt",
             "packages/repositories.txt",
+            "packages/apt-origin.txt",
             "packages/dpkg-log.txt",
             "packages/apt-history.log"
         ]
     );
-    let redhat = Tools { rpm: true, ..Tools::default() };
+    let redhat = Tools { rpm: true, dnf: true, ..Tools::default() };
     assert_eq!(
         paths(&redhat),
         [
             "packages/rpm.txt",
             "packages/repositories.txt",
+            "packages/dnf-origin.txt",
             "packages/dpkg-log.txt",
             "packages/apt-history.log",
             "packages/rpm-last.txt"
@@ -37,6 +39,7 @@ fn only_installed_package_managers_get_sources() {
         [
             "packages/pacman.txt",
             "packages/repositories.txt",
+            "packages/pacman-origin.txt",
             "packages/dpkg-log.txt",
             "packages/apt-history.log",
             "packages/pacman-log.txt"

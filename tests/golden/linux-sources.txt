@@ -60,6 +60,9 @@ minimal  -              packages/dpkg.txt                            Installed G
 minimal  -              packages/rpm.txt                             Installed GPU-related RPM packages.
 minimal  -              packages/pacman.txt                          Installed GPU-related Arch Linux packages.
 default  -              packages/repositories.txt                    Package repositories the driver and libraries were installed from.
+default  -              packages/apt-origin.txt                      The repository each installed GPU-related Debian package came from.
+default  -              packages/dnf-origin.txt                      The repository each installed GPU-related RPM package came from.
+default  -              packages/pacman-origin.txt                   The repository each installed GPU-related Arch package came from, and the AUR ones.
 default  -              packages/dpkg-log.txt                        Recent Debian package installs and upgrades.
 default  -              packages/apt-history.log                     Recent apt transactions.
 default  -              packages/rpm-last.txt                        RPM packages by install time.

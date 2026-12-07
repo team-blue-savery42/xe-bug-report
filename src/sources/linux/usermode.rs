@@ -134,6 +134,27 @@ pub fn repo_lines(content: &str) -> Vec<String> {
     out
 }
 
+/// The relevant lines of `pacman.conf`: the repository sections (not `[options]`) with their
+/// `Server` and `Include` lines, so the order pacman searches them in is kept.
+pub fn pacman_conf_lines(content: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut in_repository = false;
+    for line in content.lines().map(trim) {
+        if line.starts_with('[') && line.ends_with(']') {
+            in_repository = line != "[options]";
+            if in_repository {
+                out.push(line.to_owned());
+            }
+        } else if in_repository
+            && let Some((key, value)) = line.split_once('=')
+            && matches!(trim(key), "Server" | "Include")
+        {
+            out.push(safe_line(&format!("{} = {}", trim(key), trim(value))));
+        }
+    }
+    out
+}
+
 /// One repository file under a neutral name (`repo-3`: the file name can name a company), or
 /// nothing when it has no relevant line.
 fn repository_file(
@@ -153,10 +174,12 @@ fn repository_file(
     format!("== repo-{} ==\n{}\n\n", *index, lines.join("\n"))
 }
 
-/// The package repositories the system installs from: apt (one-line and deb822 styles), yum and
-/// zypper. Only the lines that name a repository are kept; any line with credentials in its URL is
-/// withheld. Which repository a driver came from is what the report asks for, not how it is signed.
-/// Files are numbered `repo-1`, `repo-2`, ... in the order read, not named.
+/// The package repositories the system installs from: apt, yum, zypper and pacman.
+///
+/// apt files may be in the one-line or the deb822 style. Only the lines that name a repository are
+/// kept; any line with credentials in its URL is withheld. Which repository a driver came from is
+/// what the report asks for, not how it is signed. Files are numbered `repo-1`, `repo-2`, ... in the
+/// order read, not named.
 pub fn repositories(reader: &dyn Reader, root: &Path, rel_path: &str) -> Vec<Produced> {
     let mut text = String::new();
     let mut index = 0;
@@ -171,8 +194,9 @@ pub fn repositories(reader: &dyn Reader, root: &Path, rel_path: &str) -> Vec<Pro
             text.push_str(&repository_file(reader, &root.join(dir).join(name), lines, &mut index));
         }
     }
+    text.push_str(&repository_file(reader, &root.join("etc/pacman.conf"), pacman_conf_lines, &mut index));
     if text.is_empty() {
-        text.push_str("(no apt, yum or zypper repository files found)\n");
+        text.push_str("(no apt, yum, zypper or pacman repository configuration found)\n");
     }
     vec![collected(rel_path, text, "")]
 }

@@ -10,6 +10,7 @@ use crate::bundle::source::{Profile, Source};
 use crate::sources::Tools;
 use crate::units::Bytes;
 
+use super::origin;
 use super::usermode::repositories;
 
 /// Substrings that keep a package line (case-insensitive): the GPU drivers and runtimes, and the
@@ -85,7 +86,7 @@ pub fn package_sources(tools: &Tools) -> Vec<Source> {
         out.push(
             Source::command(
                 "packages/rpm.txt",
-                &["rpm", "-qa", "--qf", "%{NAME}\\t%{VERSION}-%{RELEASE}\\t%{ARCH}\\n"],
+                &["rpm", "-qa", "--qf", "%{NAME}\\t%{VERSION}-%{RELEASE}\\t%{ARCH}\\t%{VENDOR}\\n"],
                 Profile::Minimal,
                 "Installed GPU-related RPM packages.",
             )
@@ -109,6 +110,41 @@ pub fn package_sources(tools: &Tools) -> Vec<Source> {
         Profile::Default,
         "Package repositories the driver and libraries were installed from.",
     ));
+    if tools.dpkg && tools.apt_cache {
+        out.push(
+            Source::builtin(
+                "packages/apt-origin.txt",
+                Box::new(|_| origin::apt_origin("packages/apt-origin.txt")),
+                Profile::Default,
+                "The repository each installed GPU-related Debian package came from.",
+            )
+            .timeout(origin::SOURCE_TIMEOUT),
+        );
+    }
+    if tools.dnf {
+        // `-C`: the local cache only, never a metadata download.
+        out.push(
+            Source::command(
+                "packages/dnf-origin.txt",
+                &["dnf", "-C", "-q", "list", "--installed"],
+                Profile::Default,
+                "The repository each installed GPU-related RPM package came from.",
+            )
+            .keep_lines(PKG_KEEP)
+            .timeout(origin::SOURCE_TIMEOUT),
+        );
+    }
+    if tools.pacman {
+        out.push(
+            Source::builtin(
+                "packages/pacman-origin.txt",
+                Box::new(|_| origin::pacman_origin("packages/pacman-origin.txt")),
+                Profile::Default,
+                "The repository each installed GPU-related Arch package came from, and the AUR ones.",
+            )
+            .timeout(origin::SOURCE_TIMEOUT),
+        );
+    }
     out.push(
         Source::file(
             "packages/dpkg-log.txt",

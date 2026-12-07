@@ -15,6 +15,7 @@ pub mod gpus;
 pub mod identity;
 pub mod kmsg;
 pub mod liveness;
+pub mod origin;
 pub mod packages;
 pub mod pci_config;
 pub mod pcie;

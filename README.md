@@ -85,8 +85,10 @@ Linux:
 | `dkms` | DKMS | `kernel/dkms.txt` |
 | `ldconfig` | glibc | `system/ldconfig.txt`, `system/gpu-runtime.txt` |
 | `ocloc` | [Intel Graphics Compute Runtime](https://github.com/intel/compute-runtime) | `system/gpu-runtime.txt` |
-| `dpkg-query` | dpkg | `packages/dpkg.txt` |
+| `dpkg-query` | dpkg | `packages/dpkg.txt`, `packages/apt-origin.txt` |
+| `apt-cache` | apt | `packages/apt-origin.txt` |
 | `rpm` | RPM | `packages/rpm*.txt` |
+| `dnf` | DNF | `packages/dnf-origin.txt` |
 | `pacman` | pacman | `packages/pacman*.txt` |
 | `clinfo` | [clinfo](https://github.com/Oblomov/clinfo) | `tools/clinfo*.txt` |
 | `vainfo` | [libva-utils](https://github.com/intel/libva-utils) | `tools/vainfo.txt` |
@@ -410,6 +412,9 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | minimal | - | `packages/rpm.txt` | Installed GPU-related RPM packages. |
 | minimal | - | `packages/pacman.txt` | Installed GPU-related Arch Linux packages. |
 | default | - | `packages/repositories.txt` | Package repositories the driver and libraries were installed from. |
+| default | - | `packages/apt-origin.txt` | The repository each installed GPU-related Debian package came from. |
+| default | - | `packages/dnf-origin.txt` | The repository each installed GPU-related RPM package came from. |
+| default | - | `packages/pacman-origin.txt` | The repository each installed GPU-related Arch package came from, and the AUR ones. |
 | default | - | `packages/dpkg-log.txt` | Recent Debian package installs and upgrades. |
 | default | - | `packages/apt-history.log` | Recent apt transactions. |
 | default | - | `packages/rpm-last.txt` | RPM packages by install time. |
@@ -448,6 +453,9 @@ Notes on the Linux table:
   root". The same holds for the user-mode tools `vulkaninfo`, `eglinfo`, `sycl-ls`, `intel_gpu_top`,
   `icpx` and `coredumpctl`: a row exists only where the tool is on PATH. `clinfo` and `vainfo` always
   have a row.
+- `packages/apt-origin.txt` exists only where `dpkg-query` and `apt-cache` are installed,
+  `packages/dnf-origin.txt` only where `dnf` is and `packages/pacman-origin.txt` only where `pacman`
+  is.
 - `xpu-smi/<dev>/crashlog/` exists only where `iclg` is installed.
 - `attachments/<n>-<name>/` exists once per `--attach`, whatever the profile, last in the table (on
   Windows as well).
@@ -523,10 +531,12 @@ Notes on the Linux table:
   not read.
 - `packages/dpkg.txt`, `packages/rpm.txt` and `packages/pacman.txt` keep the GPU drivers and
   runtimes and the rest of the graphics stack: Mesa, Vulkan, `libdrm`, the loaders, the kernel image, headers and firmware
-  packages, display servers and compositors, `qemu` and `libvirt`. `packages/repositories.txt` lists
-  the apt, yum and zypper repositories only (never keys), under neutral names `repo-1`, `repo-2`, ...
-  instead of file names; a repository line whose URL has credentials or looks like it carries a
-  token (a query string, a long token in the path) is withheld. `packages/pacman-log.txt` keeps the
+  packages, display servers and compositors, `qemu` and `libvirt`; `packages/rpm.txt` adds the
+  package vendor. `packages/repositories.txt` lists the apt, yum and zypper repositories and the
+  repository sections of `pacman.conf` with their `Server` and `Include` lines, in pacman's search
+  order (never keys), under neutral names `repo-1`, `repo-2`, ... instead of file names; a
+  repository line whose URL has credentials or looks like it carries a token (a query string, a long
+  token in the path) is withheld. `packages/pacman-log.txt` keeps the
   lines of `/var/log/pacman.log` that name one of those packages (installs, upgrades, removals and
   the pacman command lines that asked for them), the last 1 MiB of them. Arch names its kernel
   package `linux` (`linux-lts`, `linux-zen`, ...), which the filter cannot tell from every other
@@ -540,6 +550,18 @@ Notes on the Linux table:
   record its release in `libigc.so` (its file name has only the soname version, such as
   `libigc.so.2.41.0`), so the exact IGC release comes from the package lists. A missing `ocloc` is
   noted in the file; the libraries are still listed.
+- The same version string is built differently by different repositories (a distribution package,
+  Intel's repository, a PPA, an x86-64-v3 rebuild), so the origin rows say where each installed
+  GPU-related package came from, from the local package databases only (no network access).
+  `packages/pacman-origin.txt` keeps the `pacman -Sl` lines of the installed GPU-related packages:
+  pacman installs from the first repository that has a package, so the first line of a name is its
+  origin, and `[installed: <version>]` marks an installed build that repository no longer carries.
+  It then lists the GPU-related packages of `pacman -Qm`, which no configured repository provides
+  (AUR or local builds). `packages/apt-origin.txt` runs `apt-cache policy` on the installed
+  GPU-related packages and keeps the installed version with the repositories that carry it; a
+  version whose only line is `/var/lib/dpkg/status` came from a local `.deb` or a repository that is
+  no longer configured. `packages/dnf-origin.txt` is `dnf -C list --installed` (the cache only, no
+  metadata download), whose last column is the repository each package was installed from.
 - `system/icd.txt` lists the OpenCL, Vulkan and EGL driver and layer manifests the loaders search;
   `system/umd-config.txt` shows `/etc/drirc`, `~/.drirc`, `igdrcl.config` of the current directory
   and the state of the shader and compiler caches (names, sizes and times, not contents; the home

@@ -125,7 +125,11 @@ fn version_line(text: &str) -> Option<String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Tools {
     pub dpkg: bool,
+    /// `apt-cache`, for the repository each Debian package came from.
+    pub apt_cache: bool,
     pub rpm: bool,
+    /// `dnf`, for the repository each RPM package came from.
+    pub dnf: bool,
     pub pacman: bool,
     /// Firmware crash log extraction.
     pub iclg: bool,
@@ -143,7 +147,9 @@ impl Tools {
         let present = |name: &str| find_in_path(name).is_some();
         Self {
             dpkg: present("dpkg-query"),
+            apt_cache: present("apt-cache"),
             rpm: present("rpm"),
+            dnf: present("dnf"),
             pacman: present("pacman"),
             iclg: present("iclg"),
             vulkaninfo: present("vulkaninfo"),
