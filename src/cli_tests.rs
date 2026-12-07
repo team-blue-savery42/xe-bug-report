@@ -353,17 +353,13 @@ fn probe_is_off_unless_asked() {
 }
 
 #[test]
-fn trace_takes_seconds_in_range_on_windows_only() {
+fn trace_takes_seconds_in_range() {
     assert_eq!(parse(&[]).unwrap().trace, None);
     for bad in ["4", "121", "0", "ten"] {
         let (message, _) = usage_message(&["--trace", bad]);
         assert!(message.contains("--trace"), "{bad}: {message}");
     }
-    if cfg!(windows) {
-        assert_eq!(parse(&["--trace", "30"]).unwrap().trace, Some(Duration::from_secs(30)));
-    } else {
-        assert_eq!(usage_message(&["--trace", "30"]).0, "--trace is supported on Windows only");
-    }
+    assert_eq!(parse(&["--trace", "30"]).unwrap().trace, Some(Duration::from_secs(30)));
 }
 
 #[test]

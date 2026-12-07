@@ -727,6 +727,7 @@ fn the_expanded_table_equals_the_golden_list() {
         pids: vec![4242],
         probe: true,
         attachments: vec![PathBuf::from("/tmp/kernel.spv")],
+        trace: Some(crate::bundle::source::TraceRecording::default()),
         ..SourceOptions::default()
     };
     let sources = sources_with(&o, &ALL_TOOLS);
