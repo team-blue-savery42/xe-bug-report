@@ -388,7 +388,7 @@ DeviceName,DriverVersion,DriverDate,InfName,DeviceID,Manufacturer,IsSigned,Signe
             TIMEOUT_30S,
             "registered tracing providers of Intel graphics, DxgKrnl and display components",
         )
-        .keep_lines(&["intel", "igfx", "dxgkrnl", "display"]),
+        .keep_lines(&["intel-", "igfx", "dxgkrnl", "display"]),
     );
     sources.push(
         command(

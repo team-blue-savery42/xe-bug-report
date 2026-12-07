@@ -415,7 +415,10 @@ fn the_added_commands() {
     );
     let link = argv(row(&sources, "devices/pcie-link.txt"));
     assert!(link[4].ends_with(scripts::PCIE_LINK), "{}", link[4]);
-    assert_eq!(row(&sources, "kernel/etw-providers.txt").keep_lines, ["intel", "igfx", "dxgkrnl", "display"]);
+    assert_eq!(
+        row(&sources, "kernel/etw-providers.txt").keep_lines,
+        ["intel-", "igfx", "dxgkrnl", "display"]
+    );
 }
 
 #[test]
