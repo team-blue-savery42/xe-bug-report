@@ -373,6 +373,8 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | default | - | `system/icd.txt` | OpenCL, Vulkan and EGL drivers and layers the loaders will find. |
 | default | - | `system/umd-config.txt` | Driver configuration overrides and shader and compiler cache state. |
 | minimal | - | `system/security.txt` | Kernel and LSM settings that restrict GPU and log access, and Secure Boot. |
+| default | root | `system/selinux-denials.txt` | SELinux denials of GPU device access from the audit log. |
+| minimal | - | `system/wsl.txt` | The WSL GPU path: /dev/dxg and the Windows driver package's Linux libraries. |
 | minimal | - | `system/dev-dri.txt` | Ownership and permissions of the GPU device nodes. |
 | minimal | - | `system/dmi.txt` | Platform vendor, model and BIOS version. |
 | minimal | root | `system/dmi-serials/` | Platform serial numbers and UUID; omitted while redacting. |
@@ -459,6 +461,8 @@ Notes on the Linux table:
   `packages/dnf-origin.txt` only where `dnf` is and `packages/pacman-origin.txt` only where `pacman`
   is.
 - `system/igsc.txt` exists only where `igsc` is installed.
+- `system/selinux-denials.txt` exists only where SELinux is active, and `system/wsl.txt` only in a
+  WSL 2 guest (`/dev/dxg` or `/usr/lib/wsl` present).
 - `xpu-smi/<dev>/crashlog/` exists only where `iclg` is installed.
 - `attachments/<n>-<name>/` exists once per `--attach`, whatever the profile, last in the table (on
   Windows as well).
@@ -537,11 +541,18 @@ Notes on the Linux table:
   Secure Boot is enabled, whether the firmware is in setup mode and whether shim validation is
   disabled: an unsigned out-of-tree driver (a DKMS backport of `i915` or `xe`) does not load under
   Secure Boot.
+- `system/selinux-denials.txt` keeps the AVC denials of `/dev/dri` and `/dev/mei` access from the
+  last 16 MiB of `/var/log/audit/audit.log` (the newest 200); a confined service that is denied the
+  render node gets no GPU driver message at all.
 - `system/igsc.txt` runs `igsc list-devices` and, for each device listed, `igsc fw version`,
   `fw-data version`, `oprom-data version` and `oprom-code version` with `--device`. Nothing is
   updated. `igsc` opens the GPU's management engine interface (`/dev/mei*`), which only root can
   open on most systems; the row is then skipped with `needs root`. An integrated GPU or an image the
   device does not have gives a non-zero exit, recorded as it is.
+- `system/wsl.txt` (WSL 2 guests): whether `/dev/dxg` exists, the files in `/usr/lib/wsl/lib`, and
+  for each folder of the mounted Windows driver store (`/usr/lib/wsl/drivers`) its `DriverVer` (from
+  the `.inf`) and the Linux libraries, ICD and JSON files it ships. In WSL the GPU is not a PCI
+  device of the guest, so these name the driver Level Zero and OpenCL load.
 - `packages/dpkg.txt`, `packages/rpm.txt` and `packages/pacman.txt` keep the GPU drivers and
   runtimes and the rest of the graphics stack: Mesa, Vulkan, `libdrm`, the loaders, the kernel image, headers and firmware
   packages, display servers and compositors, `qemu` and `libvirt`; `packages/rpm.txt` adds the
@@ -737,7 +748,7 @@ and the manifest `gate` entry use these five names:
 |---|---|---|
 | `kernel_log` | root, CAP_SYSLOG, membership of the 'adm' or 'systemd-journal' group, or sysctl kernel.dmesg_restrict=0 | `kernel/kmsg.txt`, `kernel/kmsg-prev-boot.txt`, `system/syslog` |
 | `device_access` | membership of the 'render' group, or root | the `xpu-smi` queries, `clinfo`, `vainfo`, `vulkaninfo`, `eglinfo`, `sycl-ls`, `intel_gpu_top`, the `--probe` fill |
-| `root` | root | debugfs, coredumps, the i915 error state, firmware crash logs, the `igsc` firmware versions, `drm-ras` counters, owner-only sysfs attributes, most `xe` module parameters, the `drm.debug` mask, DMI serial numbers, `iclg` crash logs, the detailed `xpu-smi discovery` (DMI tables), other users' DRM clients, and the environment, libraries and wait channels of another user's `--pid` process (the process's own user can read them too) |
+| `root` | root | debugfs, coredumps, the i915 error state, firmware crash logs, the `igsc` firmware versions, the SELinux audit log, `drm-ras` counters, owner-only sysfs attributes, most `xe` module parameters, the `drm.debug` mask, DMI serial numbers, `iclg` crash logs, the detailed `xpu-smi discovery` (DMI tables), other users' DRM clients, and the environment, libraries and wait channels of another user's `--pid` process (the process's own user can read them too) |
 | `sys_admin` | root or CAP_SYS_ADMIN | PCI configuration space beyond the first 64 bytes: `lspci -vvv` link and AER detail, `lspci -xxxx`; `/proc/iomem` addresses |
 | `elevated` | an elevated (Administrator) prompt | Windows: `dumps/listings.txt`, `dumps/wer-kernel-reports.txt`, `system/power-requests.txt`, `system/bcdedit.txt` |
 
