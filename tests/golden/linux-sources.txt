@@ -80,6 +80,7 @@ default  device_access  tools/vulkaninfo.txt                         Vulkan load
 default  device_access  tools/eglinfo.txt                            EGL and OpenGL renderer and driver version per platform.
 default  device_access  tools/sycl-ls.txt                            SYCL platforms and devices.
 default  device_access  tools/intel_gpu_top.txt                      GPU devices and render nodes as the monitoring tool sees them.
+default  -              tools/unitrace-version.txt                   Version of the Level Zero, OpenCL and SYCL application tracer.
 default  -              tools/icpx-version.txt                       Compiler version.
 default  -              tools/coredumpctl.txt                        Recent user-space crashes (time, process, signal, program name).
 full     -              tools/coredump-*.txt                         Crash reports with stack traces of recent crashes in the GPU runtime libraries.

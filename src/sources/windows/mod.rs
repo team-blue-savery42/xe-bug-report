@@ -27,12 +27,14 @@ const TOOL_TIMEOUT: Duration = Duration::from_secs(20);
 const TOOL_GROUP: &str = "usermode";
 
 /// The optional user-mode tools a row is added for only when they are installed; none ships with
-/// Windows. `vulkaninfo` comes with the Vulkan runtime or SDK, `sycl-ls` and `ocloc` with oneAPI.
+/// Windows. `vulkaninfo` comes with the Vulkan runtime or SDK, `sycl-ls` and `ocloc` with oneAPI,
+/// `unitrace` with the profiling tools.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct UserModeTools {
     pub vulkaninfo: bool,
     pub sycl_ls: bool,
     pub ocloc: bool,
+    pub unitrace: bool,
 }
 
 impl UserModeTools {
@@ -40,7 +42,12 @@ impl UserModeTools {
     #[must_use]
     pub fn detect() -> Self {
         let present = |name: &str| crate::procio::find_in_path(name).is_some();
-        Self { vulkaninfo: present("vulkaninfo"), sycl_ls: present("sycl-ls"), ocloc: present("ocloc") }
+        Self {
+            vulkaninfo: present("vulkaninfo"),
+            sycl_ls: present("sycl-ls"),
+            ocloc: present("ocloc"),
+            unitrace: present("unitrace"),
+        }
     }
 }
 
@@ -477,6 +484,13 @@ DeviceName,DriverVersion,DriverDate,InfName,DeviceID,Manufacturer,IsSigned,Signe
     }
     if tools.ocloc {
         sources.push(ocloc_row());
+    }
+    if tools.unitrace {
+        sources.push(tool(
+            "tools/unitrace-version.txt",
+            &["unitrace", "--version"],
+            "version of the Level Zero, OpenCL and SYCL application tracer",
+        ));
     }
     if let Some(recording) = &options.trace {
         sources.extend(trace::sources(recording, elevated));

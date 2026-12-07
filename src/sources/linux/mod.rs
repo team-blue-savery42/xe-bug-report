@@ -924,6 +924,18 @@ fn tool_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
             "GPU devices and render nodes as the monitoring tool sees them.",
         ));
     }
+    if tools.unitrace {
+        out.push(
+            Source::command(
+                "tools/unitrace-version.txt",
+                &["unitrace", "--version"],
+                Profile::Default,
+                "Version of the Level Zero, OpenCL and SYCL application tracer.",
+            )
+            .timeout(TOOL_TIMEOUT)
+            .group(TOOL_GROUP),
+        );
+    }
     if tools.icpx {
         out.push(
             Source::command(
