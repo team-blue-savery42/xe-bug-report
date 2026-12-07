@@ -105,6 +105,13 @@ fn the_repository_source_reads_every_style_and_never_a_credential() {
     put(root, "etc/apt/sources.list.d/b.sources", "Types: deb\nURIs: https://b.example.com/\n");
     put(root, "etc/apt/sources.list.d/c.save", "deb https://ignored.example.com/ x\n");
     put(root, "etc/yum.repos.d/d.repo", "[d]\nbaseurl=https://d.example.com/\n");
+    put(
+        root,
+        "etc/pacman.conf",
+        "[options]\nArchitecture = auto\nServer = https://options.example.com/\n\
+         [cachyos-v3]\nInclude = /etc/pacman.d/cachyos-v3-mirrorlist\n\
+         [private]\nServer = https://u:p@pacman.example.com/$repo\n[extra]\nInclude = /etc/pacman.d/mirrorlist\n",
+    );
     let out = repositories(&FsReader::default(), root, "packages/repositories.txt");
     let text = text_of(&out[0].data);
     assert!(text.contains("== repo-1 ==\ndeb https://main.example.com/ubuntu noble main"), "{text}");
@@ -114,8 +121,19 @@ fn the_repository_source_reads_every_style_and_never_a_credential() {
     assert!(text.contains("[d]\nbaseurl=https://d.example.com/"));
     assert!(!text.contains("private.example.com") && !text.contains("ignored.example.com"), "{text}");
     assert!(text.contains(WITHHELD));
+    assert!(
+        text.contains("[cachyos-v3]\nInclude = /etc/pacman.d/cachyos-v3-mirrorlist\n[private]\n"),
+        "{text}"
+    );
+    assert!(text.contains("[extra]\nInclude = /etc/pacman.d/mirrorlist"), "{text}");
+    assert!(
+        !text.contains("[options]")
+            && !text.contains("options.example.com")
+            && !text.contains("Architecture")
+    );
+    assert!(!text.contains("pacman.example.com"), "{text}");
     let none = repositories(&FsReader::default(), &root.join("nothing"), "x");
-    assert!(text_of(&none[0].data).starts_with("(no apt, yum or zypper"));
+    assert!(text_of(&none[0].data).starts_with("(no apt, yum, zypper or pacman"));
 }
 
 #[test]

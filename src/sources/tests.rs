@@ -32,7 +32,9 @@ fn options(profile: Profile, samples: u32) -> SourceOptions {
 /// A Debian host with none of the optional tools.
 const DEBIAN: Tools = Tools {
     dpkg: true,
+    apt_cache: true,
     rpm: false,
+    dnf: false,
     pacman: false,
     iclg: false,
     vulkaninfo: false,
@@ -46,7 +48,9 @@ const WITH_ICLG: Tools = Tools { rpm: true, iclg: true, ..DEBIAN };
 /// Every tool the table knows: the golden table lists every row this makes possible.
 const ALL_TOOLS: Tools = Tools {
     dpkg: true,
+    apt_cache: true,
     rpm: true,
+    dnf: true,
     pacman: true,
     iclg: true,
     vulkaninfo: true,
@@ -491,12 +495,15 @@ fn package_sources_follow_the_installed_tools() {
     let debian = sources_with(&o, &DEBIAN);
     assert!(has(&debian, "packages/dpkg.txt"));
     assert!(!has(&debian, "packages/rpm.txt") && !has(&debian, "packages/rpm-last.txt"));
-    let redhat = sources_with(&o, &Tools { dpkg: false, rpm: true, ..DEBIAN });
+    assert!(has(&debian, "packages/apt-origin.txt") && !has(&debian, "packages/dnf-origin.txt"));
+    let redhat = sources_with(&o, &Tools { dpkg: false, apt_cache: false, rpm: true, dnf: true, ..DEBIAN });
+    assert!(has(&redhat, "packages/dnf-origin.txt") && !has(&redhat, "packages/apt-origin.txt"));
     assert!(!has(&redhat, "packages/dpkg.txt"));
     assert!(has(&redhat, "packages/rpm.txt") && has(&redhat, "packages/rpm-last.txt"));
     assert!(!has(&debian, "packages/pacman.txt") && !has(&debian, "packages/pacman-log.txt"));
-    let arch = sources_with(&o, &Tools { dpkg: false, pacman: true, ..DEBIAN });
+    let arch = sources_with(&o, &Tools { dpkg: false, apt_cache: false, pacman: true, ..DEBIAN });
     assert!(has(&arch, "packages/pacman.txt") && has(&arch, "packages/pacman-log.txt"));
+    assert!(has(&arch, "packages/pacman-origin.txt"));
     assert!(!has(&arch, "packages/dpkg.txt"));
     let neither = sources_with(&o, &Tools::default());
     assert!(!neither.iter().any(|s| {
