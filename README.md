@@ -715,6 +715,7 @@ Notes on the Linux table:
 | default | - | `devices/intel-igfx-registry-machine.txt` | compute-runtime debug keys set in the registry (read before the environment) |
 | default | - | `devices/intel-igfx-registry-user.txt` | compute-runtime debug keys set in the registry (read before the environment) |
 | default | - | `devices/khronos-icd.txt` | OpenCL and Vulkan drivers and layers the loaders find, with library versions |
+| default | - | `devices/pcie-link.txt` | PCIe link speed and width, dedicated memory and BAR ranges: whether Resizable BAR is active |
 | minimal | - | `kernel/graphicsdrivers-registry.txt` | graphics kernel settings (TDR, scheduler) |
 | minimal | - | `kernel/crashcontrol-registry.txt` | whether a crash or watchdog dump can be written at all |
 | default | - | `kernel/localdumps-registry.txt` | where and how user-mode crash dumps are written |
@@ -755,6 +756,16 @@ Notes on the Windows table:
 - `system/isolation.txt`: `Win32_DeviceGuard` answers only in an elevated prompt; the file says so
   when it is empty. `system/gpu-counters.txt` uses localised counter names and works on English
   Windows only.
+- `devices/pcie-link.txt` describes every present Intel PCI display adapter: the current and
+  maximum link speed (`2.5` to `64 GT/s`) and width from the PnP device properties, the dedicated
+  memory the driver reports (`HardwareInformation.qwMemorySize`) and the memory ranges Windows
+  assigned to the device (from the kernel resource map, `HKLM\HARDWARE\RESOURCEMAP`; WMI leaves
+  out large ranges), largest first. A range at least as large as the dedicated memory means
+  Resizable BAR is active; a dedicated GPU whose largest range is 256 MiB has it off (or
+  above-4G decoding is off in the firmware). The comparison does not apply to an integrated GPU
+  (bus 0). A link below its maximum can be power saving at idle; compare under load. A discrete
+  Arc GPU sits behind a PCIe switch on its card: Windows reports only the link from that switch to
+  the GPU (2.5 GT/s x1), not the slot link, and the file says so in a `link note` line.
 - `system/gpu-counters.txt` names the processes using the GPU, `dumps/user-crashdumps.txt` lists
   executable names and `packages/intel-software.txt` installed Intel products; user paths and host
   names in them are redacted.

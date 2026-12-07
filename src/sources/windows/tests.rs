@@ -64,6 +64,7 @@ fn covers_the_golden_paths_in_order() {
             "devices/intel-igfx-registry-machine.txt",
             "devices/intel-igfx-registry-user.txt",
             "devices/khronos-icd.txt",
+            "devices/pcie-link.txt",
             "kernel/graphicsdrivers-registry.txt",
             "kernel/crashcontrol-registry.txt",
             "kernel/localdumps-registry.txt",
@@ -143,6 +144,7 @@ fn profiles_are_as_documented() {
         "dumps/user-crashdumps.txt",
         "packages/umd-versions.txt",
         "packages/intel-software.txt",
+        "devices/pcie-link.txt",
     ] {
         assert_eq!(profile(rel), Profile::Default, "{rel}");
     }
@@ -183,9 +185,12 @@ fn timeouts_caps_and_flags_are_as_documented() {
     ] {
         assert_eq!(t(rel), Duration::from_secs(30), "{rel}");
     }
-    for rel in
-        ["system/gpu-counters.txt", "kernel/graphics-channel-events.txt", "packages/intel-software.txt"]
-    {
+    for rel in [
+        "system/gpu-counters.txt",
+        "kernel/graphics-channel-events.txt",
+        "packages/intel-software.txt",
+        "devices/pcie-link.txt",
+    ] {
         assert_eq!(t(rel), Duration::from_secs(60), "{rel}");
     }
     for rel in [
@@ -262,7 +267,7 @@ fn powershell_scripts_survive_command_line_quoting() {
         assert!(!script.contains('"'), "{}", s.rel_path);
         assert!(!script.ends_with('\\'), "{}", s.rel_path);
     }
-    assert_eq!(seen, 10);
+    assert_eq!(seen, 11);
 }
 
 #[test]
@@ -341,6 +346,8 @@ fn the_added_commands() {
         ["reg", "query", "HKLM\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\LocalDumps", "/s"]
     );
     assert_eq!(argv(row(&sources, "kernel/etw-providers.txt")), ["logman", "query", "providers"]);
+    let link = argv(row(&sources, "devices/pcie-link.txt"));
+    assert!(link[4].ends_with(scripts::PCIE_LINK), "{}", link[4]);
     assert_eq!(row(&sources, "kernel/etw-providers.txt").keep_lines, ["intel", "igfx", "dxgkrnl", "display"]);
 }
 
