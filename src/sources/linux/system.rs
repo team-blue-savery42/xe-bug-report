@@ -198,6 +198,7 @@ pub fn security_probes() -> Vec<Probe> {
         "/sys/module/apparmor/parameters/enabled",
         "/sys/fs/selinux/enforce",
         "/sys/kernel/security/lockdown",
+        "/sys/module/module/parameters/sig_enforce",
     ]
     .iter()
     .map(|path| {
@@ -208,6 +209,58 @@ pub fn security_probes() -> Vec<Probe> {
         Probe { label, path: (*path).to_owned() }
     })
     .collect()
+}
+
+/// The UEFI variable that says whether Secure Boot is on (global variable GUID).
+pub const SECURE_BOOT_VAR: &str = "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c";
+/// The UEFI variable that says whether the firmware is in setup mode (keys not enrolled).
+pub const SETUP_MODE_VAR: &str = "/sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c";
+/// The shim variable that exists while shim's own signature validation is disabled.
+pub const MOK_SB_STATE_VAR: &str =
+    "/sys/firmware/efi/efivars/MokSBStateRT-605dab50-e046-4300-abb6-3dd810dd8b23";
+
+/// The value of a one-byte UEFI variable as `enabled` or `disabled`; why there is none otherwise.
+///
+/// efivarfs gives 4 attribute bytes, then the value.
+#[must_use]
+pub fn efi_flag(read: &ReadResult) -> String {
+    match read.outcome {
+        ReadOutcome::Read => match read.data.get(4) {
+            Some(0) => "disabled".to_owned(),
+            Some(1) => "enabled".to_owned(),
+            Some(other) => format!("unknown value {other}"),
+            None => "(unreadable: too short)".to_owned(),
+        },
+        ReadOutcome::Missing => "(absent)".to_owned(),
+        ReadOutcome::Denied => "(denied)".to_owned(),
+        ReadOutcome::Failed => format!("(unreadable: {})", read.error),
+    }
+}
+
+/// `system/security.txt`: the settings of [`security_probes`], then Secure Boot.
+///
+/// An unsigned out-of-tree driver (a DKMS backport) does not load while Secure Boot enforces module
+/// signatures, and the kernel log may only say that the key was rejected.
+pub fn security_builtin(reader: &dyn Reader, rel_path: &str, efi_dir: &Path) -> Vec<Produced> {
+    let mut out = probe_builtin(reader, rel_path, &security_probes());
+    let mut text = String::new();
+    if efi_dir.exists() {
+        let flag = |path: &str| efi_flag(&read_head(reader, Path::new(path), PROBE_MAX));
+        let _ = writeln!(text, "UEFI Secure Boot: {}", flag(SECURE_BOOT_VAR));
+        let _ = writeln!(text, "UEFI setup mode: {}", flag(SETUP_MODE_VAR));
+        let mok = read_head(reader, Path::new(MOK_SB_STATE_VAR), PROBE_MAX);
+        let _ = writeln!(
+            text,
+            "shim validation disabled (MokSBStateRT): {}",
+            if mok.outcome == ReadOutcome::Missing { "no" } else { "yes" }
+        );
+    } else {
+        text.push_str("UEFI Secure Boot: (not booted with UEFI)\n");
+    }
+    if let Some(first) = out.first_mut() {
+        first.data.extend_from_slice(text.as_bytes());
+    }
+    out
 }
 
 /// The public DMI fields as probes.
