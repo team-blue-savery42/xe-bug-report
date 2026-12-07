@@ -541,15 +541,6 @@ Notes on the Linux table:
   the pacman command lines that asked for them), the last 1 MiB of them. Arch names its kernel
   package `linux` (`linux-lts`, `linux-zen`, ...), which the filter cannot tell from every other
   package with `linux` in its name, so it is not kept; `system/uname.txt` names the running kernel.
-- `system/gpu-runtime.txt` records `ocloc --version` (the compute runtime release) and, for each
-  GPU runtime library in the loader cache (`libigc`, `libigdfcl`, `libiga64`, `libopencl-clang`,
-  `libze_intel_gpu`, `libze_loader`, `libze_validation_layer`, `libigdgmm`, `libOpenCL`), the path
-  the cache gives and the file it finally resolves to, whose name carries the library version
-  (`libze_loader.so.1.32.0`). This is what a process would load, which can differ from the package
-  list when a runtime was built from source or copied into `/usr/local` or `/opt`. IGC does not
-  record its release in `libigc.so` (its file name has only the soname version, such as
-  `libigc.so.2.41.0`), so the exact IGC release comes from the package lists. A missing `ocloc` is
-  noted in the file; the libraries are still listed.
 - The same version string is built differently by different repositories (a distribution package,
   Intel's repository, a PPA, an x86-64-v3 rebuild), so the origin rows say where each installed
   GPU-related package came from, from the local package databases only (no network access).
@@ -562,6 +553,22 @@ Notes on the Linux table:
   version whose only line is `/var/lib/dpkg/status` came from a local `.deb` or a repository that is
   no longer configured. `packages/dnf-origin.txt` is `dnf -C list --installed` (the cache only, no
   metadata download), whose last column is the repository each package was installed from.
+- `system/gpu-runtime.txt` records `ocloc --version` (the compute runtime release), the answers of
+  `ocloc query OCL_DRIVER_VERSION`, `NEO_REVISION` and `IGC_REVISION` (run in a private temporary
+  directory, since ocloc writes each answer into a file of its working directory) and, for each GPU
+  runtime library in the loader cache (`libigc`, `libigdfcl`, `libiga64`, `libopencl-clang`,
+  `libze_intel_gpu`, its `_legacy1` build for older GPUs, `libze_intel_npu`, `libze_loader`, the
+  validation and tracing layers, `libigdrcl`, `libigdgmm`, `libOpenCL`, `libsycl`, the Unified
+  Runtime loader and Level Zero adapters, and `libpti`), the path the cache gives and the file it
+  finally resolves to, whose name carries the library version (`libze_loader.so.1.32.0`). This is
+  what a process would load, which can differ from the package list when a runtime was built from
+  source or copied into `/usr/local` or `/opt`. IGC does not record its release in `libigc.so` (its
+  file name has only the soname version, such as `libigc.so.2.41.0`); `IGC_REVISION` gives its
+  source revision where the build recorded one (`(empty: this build did not record it)`
+  otherwise), and the package lists give the release. The file ends with each OpenCL ICD file of
+  `/etc/OpenCL/vendors` and the library it names resolved to its real file (a bare name through the
+  loader cache, as the ICD loader would). A missing `ocloc` is noted in the file; the libraries are
+  still listed.
 - `system/icd.txt` lists the OpenCL, Vulkan and EGL driver and layer manifests the loaders search;
   `system/umd-config.txt` shows `/etc/drirc`, `~/.drirc`, `igdrcl.config` of the current directory
   and the state of the shader and compiler caches (names, sizes and times, not contents; the home
