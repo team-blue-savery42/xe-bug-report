@@ -243,7 +243,13 @@ fn device_sources_carry_the_device_group_and_directory() {
             let mine: Vec<&Source> = sources.iter().filter(|s| s.rel_path.starts_with(&prefix)).collect();
             assert!(!mine.is_empty(), "{prefix}");
             for source in mine {
-                assert_eq!(source.group, group, "{}", source.rel_path);
+                // The PMT crash logs are read by intel_vsec, not the GPU driver.
+                let expected = if source.rel_path.contains("/pmt-crashlog") {
+                    format!("{group}:pmt")
+                } else {
+                    group.clone()
+                };
+                assert_eq!(source.group, expected, "{}", source.rel_path);
             }
         }
     }
