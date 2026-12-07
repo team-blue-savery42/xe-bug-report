@@ -18,11 +18,12 @@ use crate::units::Bytes;
 /// On Unix `run_child` waits for the output pipe to close, up to the deadline.
 pub(super) const EOF_GRACE: Option<Duration> = None;
 
-/// Puts the child in its own process group, restores `argv[0]` as typed (the path lookup is done
-/// by the caller), resets SIGCHLD, which an ignoring parent would otherwise leak through exec, and
-/// turns core dumps off. std already resets SIGPIPE and the signal mask in the child.
-pub(super) fn configure(cmd: &mut Command, program: &str) {
-    cmd.process_group(0).arg0(program);
+/// Puts the child in its own process group, sets `argv[0]` to `arg0` (the name as typed, or the
+/// full path of a tool the configuration file places; the path lookup is done by the caller),
+/// resets SIGCHLD, which an ignoring parent would otherwise leak through exec, and turns core dumps
+/// off. std already resets SIGPIPE and the signal mask in the child.
+pub(super) fn configure(cmd: &mut Command, arg0: &str) {
+    cmd.process_group(0).arg0(arg0);
     sys::unix::prepare_child(cmd);
 }
 

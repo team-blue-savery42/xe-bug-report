@@ -353,7 +353,9 @@ dir = /opt/intel/oneapi/bin
 
 - `[tools]` names one executable per tool, by the command name the sources use (`xpu-smi`, `iclg`,
   `lspci`, `clinfo`, `vulkaninfo`, ...). A relative path is taken from the file's directory. An
-  entry that is not an executable file is warned about and the tool is looked up as usual.
+  entry that is not an executable file is warned about and the tool is looked up as usual. A tool
+  found through the file is started with its full path as `argv[0]`, since some (`icpx`) find
+  their installation from it.
 - `[search]` adds directories with `dir = <directory>`, one per line.
 - Lines are `name = value`, `[section]` or comments starting with `#` or `;`. The value is the rest
   of the line (no trailing comments, so paths may hold `#`); one pair of surrounding quotes is
