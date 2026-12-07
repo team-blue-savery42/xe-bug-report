@@ -820,7 +820,9 @@ Notes on the Windows table:
   the Level Zero, Mesa, Vulkan, OpenGL, OpenCL and media variables. While `NEOReadDebugKeys` is set
   to something other than `0`, compute-runtime debug keys are recorded too, but only names on the
   runtime's own debug-key list (bare or with a `NEO_OCL_`, `NEO_L0_` or `NEO_` prefix); values are
-  cut at 512 characters and nothing else in the environment is recorded.
+  cut at 512 characters and nothing else in the environment is recorded. The file ends with where
+  `xpu-smi`, `vulkaninfo`, `sycl-ls`, `ocloc`, `unitrace` and `wpr` were found (the configuration
+  file, then PATH), one `# <tool>: <path>` line each.
 - `system/isolation.txt`: `Win32_DeviceGuard` answers only in an elevated prompt; the file says so
   when it is empty.
 - `system/gpu-counters.txt` reads the counters by their English paths. `Get-Counter` takes paths in
