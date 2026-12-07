@@ -135,6 +135,8 @@ pub struct Tools {
     pub pacman: bool,
     /// The GPU firmware tool, for the firmware versions of discrete GPUs.
     pub igsc: bool,
+    /// The Level Zero, OpenCL and SYCL application tracer of the profiling tools.
+    pub unitrace: bool,
     /// SELinux is active (Linux), so GPU access can be denied by policy.
     pub selinux: bool,
     /// This is a WSL 2 guest (Linux), which reaches the GPU through `/dev/dxg`.
@@ -182,6 +184,7 @@ impl Tools {
             dnf: present("dnf"),
             pacman: present("pacman"),
             igsc: present("igsc"),
+            unitrace: present("unitrace"),
             selinux: selinux_active(),
             wsl: wsl_guest(),
             iclg: present("iclg"),

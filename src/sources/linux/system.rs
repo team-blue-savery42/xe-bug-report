@@ -305,6 +305,7 @@ const ENV_TOOLS: &[&str] = &[
     "iclg",
     "igsc",
     "trace-cmd",
+    "unitrace",
     "lspci",
 ];
 

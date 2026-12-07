@@ -43,6 +43,7 @@ packages/intel-logs.txt
 tools/vulkaninfo.txt
 tools/sycl-ls.txt
 tools/ocloc-version.txt
+tools/unitrace-version.txt
 tools/dxdiag/
 kernel/
 xpu-smi/discovery.json

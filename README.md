@@ -37,6 +37,7 @@ This tool is created for my own benefit as a user of a B70 Pro card while workin
 - [Manifest](#manifest)
 - [Hang safety and signals](#hang-safety-and-signals)
 - [Troubleshooting](#troubleshooting)
+  - [Application traces (unitrace)](#application-traces-unitrace)
 - [Development](#development)
 
 ## Install
@@ -99,8 +100,9 @@ Linux:
 | `icpx` | [Intel oneAPI DPC++](https://github.com/intel/llvm) | `tools/icpx-version.txt` |
 | `intel_gpu_top` | [igt-gpu-tools](https://gitlab.freedesktop.org/drm/igt-gpu-tools) | `tools/intel_gpu_top.txt` |
 | `trace-cmd` | [trace-cmd](https://git.kernel.org/pub/scm/utils/trace-cmd/trace-cmd.git) | `tools/gpu-trace.*` (`--trace`) |
+| `unitrace` | [Intel PTI-GPU](https://github.com/intel/pti-gpu) | `tools/unitrace-version.txt` |
 
-Windows (all but `xpu-smi`, `vulkaninfo`, `sycl-ls` and `ocloc` ship with Windows):
+Windows (all but `xpu-smi`, `vulkaninfo`, `sycl-ls`, `ocloc` and `unitrace` ship with Windows):
 
 | Tool | From | Collects |
 |---|---|---|
@@ -120,6 +122,7 @@ Windows (all but `xpu-smi`, `vulkaninfo`, `sycl-ls` and `ocloc` ship with Window
 | `vulkaninfo` | Vulkan runtime or [Vulkan-Tools](https://github.com/KhronosGroup/Vulkan-Tools) | `tools/vulkaninfo.txt` |
 | `sycl-ls` | [Intel oneAPI DPC++](https://github.com/intel/llvm) | `tools/sycl-ls.txt` |
 | `ocloc` | [Intel Graphics Compute Runtime](https://github.com/intel/compute-runtime) or oneAPI | `tools/ocloc-version.txt` |
+| `unitrace` | [Intel PTI-GPU](https://github.com/intel/pti-gpu) | `tools/unitrace-version.txt` |
 
 Related Intel projects:
 
@@ -476,6 +479,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | default | device_access | `tools/eglinfo.txt` | EGL and OpenGL renderer and driver version per platform. |
 | default | device_access | `tools/sycl-ls.txt` | SYCL platforms and devices. |
 | default | device_access | `tools/intel_gpu_top.txt` | GPU devices and render nodes as the monitoring tool sees them. |
+| default | - | `tools/unitrace-version.txt` | Version of the Level Zero, OpenCL and SYCL application tracer. |
 | default | - | `tools/icpx-version.txt` | Compiler version. |
 | default | - | `tools/coredumpctl.txt` | Recent user-space crashes (time, process, signal, program name). |
 | full | - | `tools/coredump-*.txt` | Crash reports with stack traces of recent crashes in the GPU runtime libraries. |
@@ -719,7 +723,8 @@ Notes on the Linux table:
   point, type and source; the directory a bind mount comes from is not written. The `core_pattern`
   in `system/state.txt` is shown only when it points into a system directory.
 - `tools/gpu-trace.txt` and `tools/gpu-trace.dat` exist only with `--trace`, whatever the
-  profile.
+  profile, and `tools/unitrace-version.txt` only where `unitrace` is installed (see
+  [Application traces](#application-traces-unitrace)).
 - `tools/coredump-<n>.txt` (`--full`, where `coredumpctl` is installed): of the 3 newest crashes in
   the `coredumpctl list` window (`--since` applies), the crash reports (`coredumpctl info`) whose
   stack trace has a frame in `libze_intel_gpu`, `libze_loader`, `libigc`, `libigdrcl`, `libOpenCL`
@@ -781,6 +786,7 @@ Notes on the Linux table:
 | default | - | `tools/vulkaninfo.txt` | Vulkan loader, drivers and devices |
 | default | - | `tools/sycl-ls.txt` | SYCL platforms and devices |
 | default | - | `tools/ocloc-version.txt` | compute runtime release of the offline compiler |
+| default | - | `tools/unitrace-version.txt` | version of the Level Zero, OpenCL and SYCL application tracer |
 | minimal | elevated | `tools/gpu-trace.txt` | the WPR calls of --trace, their output and how long the recording ran |
 | minimal | elevated | `tools/gpu-trace.etl` | WPR GPU and light Video trace of --trace, for GPUView or Windows Performance Analyzer |
 | full | - | `tools/dxdiag/` | DirectX diagnostic report |
@@ -823,11 +829,12 @@ Notes on the Windows table:
   (bus 0). A link below its maximum can be power saving at idle; compare under load. A discrete
   Arc GPU sits behind a PCIe switch on its card: Windows reports only the link from that switch to
   the GPU (2.5 GT/s x1), not the slot link, and the file says so in a `link note` line.
-- `tools/vulkaninfo.txt`, `tools/sycl-ls.txt` and `tools/ocloc-version.txt` exist only where the
-  tool is found (PATH or the configuration file). They load the user-mode driver, so they run in a
-  guard group of their own with a 20 s limit. `tools/ocloc-version.txt` has the same
-  `ocloc --version` and `ocloc query` report as the top of `system/gpu-runtime.txt` on Linux (50 s
-  limit); the ocloc of oneAPI 2025.1 rejects `--version`, so there the queries carry the release.
+- `tools/vulkaninfo.txt`, `tools/sycl-ls.txt`, `tools/ocloc-version.txt` and
+  `tools/unitrace-version.txt` exist only where the tool is found (PATH or the configuration file).
+  They load the user-mode driver, so they run in a guard group of their own with a 20 s limit.
+  `tools/ocloc-version.txt` has the same `ocloc --version` and `ocloc query` report as the top of
+  `system/gpu-runtime.txt` on Linux (50 s limit); the ocloc of oneAPI 2025.1 rejects `--version`,
+  so there the queries carry the release.
 - `kernel/graphics-channel-events.txt` reads the enabled channels whose name mentions DxgKrnl, the
   window manager, live dumps, the display or the Intel graphics driver (`Intel-GFX-Info/*`),
   as found on the machine. A channel without events in the `--since` window is listed with
@@ -1208,6 +1215,37 @@ Other tools that complement the bundle:
   `tools/gpu-trace.dat` with `trace-cmd report` or KernelShark, and `tools/gpu-trace.etl` in
   GPUView or Windows Performance Analyzer. On Windows, `kernel/etw-providers.txt` lists the
   providers such a trace can record.
+
+### Application traces (unitrace)
+
+`unitrace`, from Intel's [PTI-GPU](https://github.com/intel/pti-gpu) tools, traces one application
+through Level Zero, OpenCL and SYCL: each API call with its time, and each kernel and copy as it ran
+on the device. It is the per-application view that `--trace` does not give. The bundle records its
+version (`tools/unitrace-version.txt`) but does not run it: unitrace starts the application itself,
+so run it by hand around the program that fails, in an empty directory, and attach the result:
+
+```sh
+mkdir unitrace-out && cd unitrace-out
+unitrace --chrome-call-logging --chrome-kernel-logging --output-format json ./app <arguments>
+cd .. && xe-bug-report --attach unitrace-out
+```
+
+Caveats:
+
+- unitrace launches the application and slows it down (every API call is intercepted and device
+  timestamps are taken), so a hang that depends on timing may not happen under it. Record the same
+  failure with `--trace` too.
+- `--output-format json` writes Chrome trace files (`.json`), which open in
+  [Perfetto](https://ui.perfetto.dev) or `chrome://tracing`. Without it unitrace 2.4 and later
+  write a Perfetto protobuf trace (`.pftrace`): smaller, but binary, so `--attach` copies it
+  without redaction. Traces grow quickly: `--attach` takes files up to 16 MiB and 64 MiB in all,
+  and what does not fit is listed as `skipped`. Keep the run short, or share a larger trace
+  separately.
+- The `.json` files are text and are redacted like other attachments (re-indented, still valid
+  JSON), but they name the application's kernels and functions and can hold its arguments; review
+  them before sharing.
+- unitrace covers the Level Zero, OpenCL and SYCL runtimes of one process only; Vulkan, media and
+  other processes are not in it.
 
 ## Development
 

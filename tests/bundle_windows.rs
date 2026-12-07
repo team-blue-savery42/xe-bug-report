@@ -90,7 +90,12 @@ fn list_full_names_only_known_paths() {
         assert!(!row.why.is_empty(), "{} has no reason", row.path);
     }
     // Rows that exist only where their tool is installed, which the runner need not have.
-    let optional = ["tools/vulkaninfo.txt", "tools/sycl-ls.txt", "tools/ocloc-version.txt"];
+    let optional = [
+        "tools/vulkaninfo.txt",
+        "tools/sycl-ls.txt",
+        "tools/ocloc-version.txt",
+        "tools/unitrace-version.txt",
+    ];
     for path in golden.iter().filter(|p| !p.starts_with("xpu-smi/") && !optional.contains(p)) {
         assert!(rows.iter().any(|r| r.path == *path), "{path} is missing from --list --full");
     }
