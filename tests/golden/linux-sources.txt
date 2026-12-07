@@ -40,7 +40,7 @@ minimal  -              devices/0000-03-00.0/bars.txt                BAR address
 minimal  -              devices/0000-03-00.0/iommu.txt               IOMMU group, translation type and reserved regions of the device.
 default  -              devices/0000-03-00.0/display.txt             Display connectors with status, modes and a decoded EDID without serial number.
 default  root           devices/0000-03-00.0/debugfs/                Driver internals: engines, topology, firmware and GuC state, memory managers, display.
-minimal  root           dumps/0000-03-00.0/                          Device coredumps the driver captured after a hang or crash.
+minimal  root           dumps/0000-03-00.0/                          Device coredumps and the i915 error state the driver captured after a hang or crash.
 default  root           dumps/0000-03-00.0/pmt-crashlog*.bin         Raw firmware crash log regions of the platform telemetry interface.
 default  root           dumps/0000-03-00.0/pmt-crashlog*.txt         Identity and state of each firmware crash log region.
 minimal  root           devices/0000-03-00.0/ras-counters.json       Error counters of the device from the kernel's drm-ras interface.

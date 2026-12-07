@@ -392,7 +392,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | minimal | - | `devices/<dev>/iommu.txt` | IOMMU group, translation type and reserved regions of the device. |
 | default | - | `devices/<dev>/display.txt` | Display connectors with status, modes and a decoded EDID without serial number. |
 | default | root | `devices/<dev>/debugfs/` | Driver internals: engines, topology, firmware and GuC state, memory managers, display. |
-| minimal | root | `dumps/<dev>/` | Device coredumps the driver captured after a hang or crash. |
+| minimal | root | `dumps/<dev>/` | Device coredumps and the i915 error state the driver captured after a hang or crash. |
 | default | root | `dumps/<dev>/pmt-crashlog*.bin` | Raw firmware crash log regions of the platform telemetry interface. |
 | default | root | `dumps/<dev>/pmt-crashlog*.txt` | Identity and state of each firmware crash log region. |
 | minimal | root | `devices/<dev>/ras-counters.json` | Error counters of the device from the kernel's drm-ras interface. |
@@ -470,6 +470,15 @@ Notes on the Linux table:
 - `devices/<dev>/ras-counters.json` is read from the kernel's `drm-ras` generic netlink interface
   (read only; counters are never cleared). It is skipped with "kernel has no drm-ras interface"
   where the kernel lacks it.
+- `devices/<dev>/sysfs/` covers both driver layouts: the `xe` attributes under `tile*/gt*/`
+  (frequencies, throttle reasons, idle residency, engine scheduling settings) and `device/`
+  (`survivability_mode`, late-binding firmware versions), and the `i915` ones under `drm/card*/`
+  (`gt_*_freq_mhz`, `gt/gt*/` with the `rps_*` frequencies, `throttle_reason_*` and RC6 residency,
+  and `engine/*/` with the heartbeat, preemption and timeslice settings).
+- `dumps/<dev>/` holds the device coredumps (`devcoredump-<n>.txt`, `xe`) and, for an `i915` device,
+  `i915-error-state.txt`: the GPU error state i915 saves at the first hang (`drm/card*/error`), its
+  counterpart of a devcoredump. Reading it does not clear it; when the driver holds no error state
+  the file is not written. Both are readable by root only.
 - `devices/<dev>/power.txt` is read before any other attribute of the device. Reading a frequency,
   an idle residency or a temperature can wake a runtime-suspended GPU, after which its power state
   would always read `active`; this file is the state the device was in.
@@ -686,7 +695,7 @@ and the manifest `gate` entry use these five names:
 |---|---|---|
 | `kernel_log` | root, CAP_SYSLOG, membership of the 'adm' or 'systemd-journal' group, or sysctl kernel.dmesg_restrict=0 | `kernel/kmsg.txt`, `kernel/kmsg-prev-boot.txt`, `system/syslog` |
 | `device_access` | membership of the 'render' group, or root | the `xpu-smi` queries, `clinfo`, `vainfo`, `vulkaninfo`, `eglinfo`, `sycl-ls`, `intel_gpu_top`, the `--probe` fill |
-| `root` | root | debugfs, coredumps, firmware crash logs, `drm-ras` counters, owner-only sysfs attributes, most `xe` module parameters, the `drm.debug` mask, DMI serial numbers, `iclg` crash logs, the detailed `xpu-smi discovery` (DMI tables), other users' DRM clients, and the environment, libraries and wait channels of another user's `--pid` process (the process's own user can read them too) |
+| `root` | root | debugfs, coredumps, the i915 error state, firmware crash logs, `drm-ras` counters, owner-only sysfs attributes, most `xe` module parameters, the `drm.debug` mask, DMI serial numbers, `iclg` crash logs, the detailed `xpu-smi discovery` (DMI tables), other users' DRM clients, and the environment, libraries and wait channels of another user's `--pid` process (the process's own user can read them too) |
 | `sys_admin` | root or CAP_SYS_ADMIN | PCI configuration space beyond the first 64 bytes: `lspci -vvv` link and AER detail, `lspci -xxxx`; `/proc/iomem` addresses |
 | `elevated` | an elevated (Administrator) prompt | Windows: `dumps/listings.txt`, `dumps/wer-kernel-reports.txt`, `system/power-requests.txt`, `system/bcdedit.txt` |
 
