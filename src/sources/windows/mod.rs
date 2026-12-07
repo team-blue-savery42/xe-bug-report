@@ -457,6 +457,13 @@ DeviceName,DriverVersion,DriverDate,InfName,DeviceID,Manufacturer,IsSigned,Signe
         TIMEOUT_60S,
         "installed Intel graphics software and its version",
     ));
+    let intel_logs_root = program_data.to_path_buf();
+    sources.push(Source::builtin(
+        listings::INTEL_LOGS_REL_PATH,
+        Box::new(move |_reader| vec![listings::list_intel_logs(&intel_logs_root)]),
+        Profile::Default,
+        "Intel driver and software installer logs, listed but not copied",
+    ));
     if tools.vulkaninfo {
         sources.push(tool(
             "tools/vulkaninfo.txt",

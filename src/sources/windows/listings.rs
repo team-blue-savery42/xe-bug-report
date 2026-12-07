@@ -30,6 +30,11 @@ pub const MAX_USER_DUMP_ENTRIES: usize = 2_000;
 /// (for example `Kernel_141_...` for a GPU watchdog timeout).
 pub const WER_NAME_PARTS: &[&str] = &["igd", "igc", "igfx", "ze_", "xpu", "livekernelevent", "kernel_"];
 
+/// The path of the Intel log listing in the bundle.
+pub const INTEL_LOGS_REL_PATH: &str = "packages/intel-logs.txt";
+/// The most entries listed from the Intel log folder.
+pub const MAX_INTEL_LOG_ENTRIES: usize = 2_000;
+
 /// ERROR_ACCESS_DENIED.
 const ERROR_ACCESS_DENIED: i32 = 5;
 
@@ -57,6 +62,13 @@ pub fn roots(windows_dir: &Path, program_data: &Path) -> Vec<Root> {
 /// `%LOCALAPPDATA%\CrashDumps`; the files are listed, never copied.
 pub fn user_dump_roots(local_app_data: &Path) -> Vec<Root> {
     vec![Root { path: local_app_data.join("CrashDumps"), filter: &[] }]
+}
+
+/// The folder the Intel driver and software installers write their logs to,
+/// `%ProgramData%\Intel\Logs`; the files are listed, never copied.
+#[must_use]
+pub fn intel_log_roots(program_data: &Path) -> Vec<Root> {
+    vec![Root { path: program_data.join("Intel").join("Logs"), filter: &[] }]
 }
 
 /// The text and counters of a listing in progress.
@@ -199,6 +211,12 @@ pub fn list_roots(roots: &[Root]) -> Produced {
 /// [`list_roots`] for the per-user crash dump folder, as [`USER_DUMPS_REL_PATH`].
 pub fn list_user_dumps(roots: &[Root]) -> Produced {
     list_roots_limited(USER_DUMPS_REL_PATH, roots, MAX_USER_DUMP_ENTRIES)
+}
+
+/// The listing of the Intel installer log folder, as [`INTEL_LOGS_REL_PATH`].
+#[must_use]
+pub fn list_intel_logs(program_data: &Path) -> Produced {
+    list_roots_limited(INTEL_LOGS_REL_PATH, &intel_log_roots(program_data), MAX_INTEL_LOG_ENTRIES)
 }
 
 /// The per-user crash dump listing for the invoking user's local application data directory;
