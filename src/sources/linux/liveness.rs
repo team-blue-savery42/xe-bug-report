@@ -4,7 +4,9 @@
 //! After a GPU page fault a device can enter a state where submissions are accepted but never
 //! complete: the next process's first wait never returns. Nothing in sysfs or the kernel log has to
 //! say so. The probe submits the smallest piece of real work, a 4 KiB memory fill through Level
-//! Zero, and waits a bounded time for it.
+//! Zero, and waits a bounded time for it. When that completes and the device has a copy-only engine
+//! group (the blitter), the same fill runs again there: a copy engine can hang while the compute
+//! engine still works.
 //!
 //! The work runs in a child process, this executable started again with [`CHILD_ARG`], so that a
 //! driver call that never returns costs the child and not the collector: the child gets
@@ -20,8 +22,12 @@
 //! devices <driver> <code> <count>
 //! device  <id> <name> <device id> <maxMemAllocSize>
 //! step    <id> <function> <code> <milliseconds>
+//! copy    <id> <queue group ordinal> | none | error <code>
 //! end
 //! ```
+//!
+//! The `copy` line comes after the compute steps, only when they all succeeded; with an ordinal,
+//! the [`COPY_STEPS`] follow.
 
 use std::fmt::Write as _;
 use std::io::Write;
@@ -31,8 +37,8 @@ use crate::bundle::collect::crash_reason;
 use crate::bundle::source::{Produced, Status};
 use crate::procio::{ChildOutcome, run_child, self_executable_path};
 use crate::sys::unix::level_zero::{
-    Device, Driver, LOADER, LevelZero, ZE_INIT_FLAG_GPU_ONLY, ZE_RESULT_NOT_READY, ZE_RESULT_SUCCESS,
-    ZeResult,
+    Context, Device, DeviceMemory, Driver, LOADER, LevelZero, QUEUE_GROUP_COMPUTE, QUEUE_GROUP_COPY,
+    ZE_INIT_FLAG_GPU_ONLY, ZE_RESULT_NOT_READY, ZE_RESULT_SUCCESS, ZeResult,
 };
 use crate::units::Bytes;
 
@@ -60,6 +66,14 @@ pub const STEPS: [&str; 6] = [
     "zeCommandListHostSynchronize",
     "zeDeviceGetStatus",
 ];
+/// The copy-engine steps, run after [`STEPS`] when the device has a copy-only queue group.
+pub const COPY_STEPS: [&str; 3] = [
+    "zeCommandListCreateImmediate (copy)",
+    "zeCommandListAppendMemoryFill (copy)",
+    "zeCommandListHostSynchronize (copy)",
+];
+/// The step that reads the queue groups, named when the child stops before announcing them.
+const QUEUE_GROUPS_STEP: &str = "zeDeviceGetCommandQueueGroupProperties";
 
 // ---- the child ----------------------------------------------------------------------------------
 
@@ -175,17 +189,75 @@ fn probe_device(ze: &LevelZero, driver: Driver, device: Device, id: &str, out: &
         return;
     }
     let started = Instant::now();
-    let timeout_ns = u64::try_from(SYNC_TIMEOUT.as_nanos()).unwrap_or(u64::MAX);
-    let completed = emit_step(out, id, STEPS[4], list.host_synchronize(timeout_ns), started);
+    let completed = emit_step(out, id, STEPS[4], list.host_synchronize(sync_timeout_ns()), started);
     let started = Instant::now();
-    emit_step(out, id, STEPS[5], ze.device_status(device), started);
-    if !completed {
-        // The fill may still be pending: destroying the list or freeing its memory could wait for
+    let healthy = emit_step(out, id, STEPS[5], ze.device_status(device), started);
+    // The copy engine is tried only on a device whose compute engine just worked.
+    let settled =
+        if completed && healthy { copy_fill(ze, &context, device, &memory, id, out) } else { completed };
+    if !settled {
+        // A fill may still be pending: destroying the list or freeing its memory could wait for
         // it. They are left to the process exit, which does not run the driver's exit handlers.
         std::mem::forget(list);
         std::mem::forget(memory);
         std::mem::forget(context);
     }
+}
+
+/// [`SYNC_TIMEOUT`] in nanoseconds.
+fn sync_timeout_ns() -> u64 {
+    u64::try_from(SYNC_TIMEOUT.as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// The ordinal of the first queue group that copies and does not compute.
+#[must_use]
+pub fn copy_only_group(flags: impl IntoIterator<Item = u32>) -> Option<u32> {
+    flags.into_iter().zip(0..).find_map(|(f, ordinal)| {
+        (f & QUEUE_GROUP_COPY != 0 && f & QUEUE_GROUP_COMPUTE == 0).then_some(ordinal)
+    })
+}
+
+/// Announces the copy-only queue group and runs the fill on it. False only when a copy fill was
+/// submitted and may still be pending, so nothing it uses may be freed.
+fn copy_fill(
+    ze: &LevelZero,
+    context: &Context<'_>,
+    device: Device,
+    memory: &DeviceMemory<'_>,
+    id: &str,
+    out: &mut dyn Write,
+) -> bool {
+    let groups = match ze.queue_groups(device) {
+        Ok(groups) => groups,
+        Err(result) => {
+            emit(out, &format!("copy\t{id}\terror\t{result}"));
+            return true;
+        }
+    };
+    let Some(ordinal) = copy_only_group(groups.iter().map(|group| group.flags)) else {
+        emit(out, &format!("copy\t{id}\tnone"));
+        return true;
+    };
+    emit(out, &format!("copy\t{id}\t{ordinal}"));
+    let started = Instant::now();
+    let list = match context.create_immediate_list(device, ordinal) {
+        Ok(list) => list,
+        Err(result) => {
+            emit_step(out, id, COPY_STEPS[0], result, started);
+            return true;
+        }
+    };
+    emit_step(out, id, COPY_STEPS[0], ZE_RESULT_SUCCESS, started);
+    let started = Instant::now();
+    if !emit_step(out, id, COPY_STEPS[1], list.fill(memory), started) {
+        return true;
+    }
+    let started = Instant::now();
+    let completed = emit_step(out, id, COPY_STEPS[2], list.host_synchronize(sync_timeout_ns()), started);
+    if !completed {
+        std::mem::forget(list);
+    }
+    completed
 }
 
 // ---- the parent ---------------------------------------------------------------------------------
@@ -200,6 +272,31 @@ pub struct DeviceReport {
     pub max_mem_alloc_size: Option<u64>,
     /// (function, result, milliseconds) in the order run.
     pub steps: Vec<(String, ZeResult, u64)>,
+    /// The copy-only queue group, once the child announced it.
+    pub copy: Option<CopyGroup>,
+}
+
+/// What the child found for the copy-engine fill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyGroup {
+    /// The ordinal of the copy-only queue group; the [`COPY_STEPS`] follow.
+    Ordinal(u32),
+    /// The device has no copy-only queue group.
+    None,
+    /// The queue groups could not be read.
+    Error(ZeResult),
+}
+
+impl DeviceReport {
+    /// The steps the child runs on this device, as far as it has said: the [`STEPS`], then the
+    /// [`COPY_STEPS`] when it announced a copy-only group.
+    fn expected(&self) -> Vec<&'static str> {
+        let mut steps = STEPS.to_vec();
+        if matches!(self.copy, Some(CopyGroup::Ordinal(_))) {
+            steps.extend(COPY_STEPS);
+        }
+        steps
+    }
 }
 
 /// What the child printed, parsed.
@@ -215,6 +312,16 @@ pub struct ProbeReport {
     pub devices: Vec<DeviceReport>,
     /// The child wrote its last line.
     pub ended: bool,
+}
+
+/// The report of device `id`, the last one; a device whose properties could not be read has no
+/// device line of its own, so it is added here.
+fn device_entry<'r>(report: &'r mut ProbeReport, id: &str) -> &'r mut DeviceReport {
+    if report.devices.last().is_none_or(|device| device.id != id) {
+        report.devices.push(DeviceReport { id: id.to_owned(), ..DeviceReport::default() });
+    }
+    let last = report.devices.len() - 1;
+    &mut report.devices[last]
 }
 
 /// Parses the child's output; unknown and malformed lines are ignored.
@@ -242,15 +349,21 @@ pub fn parse_report(text: &str) -> ProbeReport {
                 device_id: (*device_id).to_owned(),
                 max_mem_alloc_size: max_alloc.parse().ok(),
                 steps: Vec::new(),
+                copy: None,
             }),
             ["step", id, function, code, ms] => {
                 let (Ok(code), Ok(ms)) = (code.parse(), ms.parse()) else { continue };
-                // A device whose properties could not be read has no device line of its own.
-                if !report.devices.last().is_some_and(|device| device.id == *id) {
-                    report.devices.push(DeviceReport { id: (*id).to_owned(), ..DeviceReport::default() });
+                device_entry(&mut report, id).steps.push(((*function).to_owned(), code, ms));
+            }
+            ["copy", id, "none"] => device_entry(&mut report, id).copy = Some(CopyGroup::None),
+            ["copy", id, "error", code] => {
+                if let Ok(code) = code.parse() {
+                    device_entry(&mut report, id).copy = Some(CopyGroup::Error(code));
                 }
-                if let Some(device) = report.devices.last_mut() {
-                    device.steps.push(((*function).to_owned(), code, ms));
+            }
+            ["copy", id, ordinal] => {
+                if let Ok(ordinal) = ordinal.parse() {
+                    device_entry(&mut report, id).copy = Some(CopyGroup::Ordinal(ordinal));
                 }
             }
             ["end"] => report.ended = true,
@@ -333,8 +446,15 @@ fn device_verdict(device: &DeviceReport, end: &ChildEnd, last: bool, deadline: D
     if let Some((function, code, _)) = device.steps.iter().find(|(_, code, _)| *code != ZE_RESULT_SUCCESS) {
         if function == STEPS[4] && *code == ZE_RESULT_NOT_READY {
             return format!(
-                "TIMEOUT: the fill was accepted but did not complete within {} s; the GPU takes work and \
-                 does not finish it",
+                "TIMEOUT: the fill on the compute engine was accepted but did not complete within {} s; \
+                 the GPU takes work and does not finish it",
+                SYNC_TIMEOUT.as_secs()
+            );
+        }
+        if function == COPY_STEPS[2] && *code == ZE_RESULT_NOT_READY {
+            return format!(
+                "TIMEOUT: the fill on the copy engine was accepted but did not complete within {} s, \
+                 although the compute engine completed the same fill",
                 SYNC_TIMEOUT.as_secs()
             );
         }
@@ -342,10 +462,19 @@ fn device_verdict(device: &DeviceReport, end: &ChildEnd, last: bool, deadline: D
             return format!("error: {function} returned {}", describe_result(*code));
         }
     }
-    let done = device.steps.iter().filter(|(function, _, _)| STEPS.contains(&function.as_str())).count();
-    let complete = done == STEPS.len();
-    if !complete && last {
-        let next = STEPS.get(done).copied().unwrap_or("the next step");
+    let expected = device.expected();
+    let done = device.steps.iter().filter(|(function, _, _)| expected.contains(&function.as_str())).count();
+    let status_ok =
+        device.steps.iter().any(|(function, code, _)| function == STEPS[5] && *code == ZE_RESULT_SUCCESS);
+    // After a healthy status the child reads the queue groups before it says anything more.
+    let next = if done < expected.len() {
+        expected.get(done).copied()
+    } else if status_ok && device.copy.is_none() && !matches!(end, ChildEnd::Finished) {
+        Some(QUEUE_GROUPS_STEP)
+    } else {
+        None
+    };
+    if let Some(next) = next.filter(|_| last) {
         return match end {
             ChildEnd::Killed => format!("killed at the {} s deadline while in {next}", deadline.as_secs()),
             ChildEnd::Ended(reason) => format!("the probe ended in {next}: {reason}"),
@@ -356,8 +485,21 @@ fn device_verdict(device: &DeviceReport, end: &ChildEnd, last: bool, deadline: D
         Some((_, code, _)) if *code != ZE_RESULT_SUCCESS => {
             format!("error: the fill completed but zeDeviceGetStatus returned {}", describe_result(*code))
         }
-        _ if complete => "ok".to_owned(),
+        _ if done == expected.len() => "ok".to_owned(),
         _ => "incomplete".to_owned(),
+    }
+}
+
+/// The line that says what became of the copy-engine fill, when the child got that far.
+fn copy_line(copy: CopyGroup) -> String {
+    match copy {
+        CopyGroup::Ordinal(ordinal) => format!("copy engine: queue group {ordinal}"),
+        CopyGroup::None => {
+            "copy engine: none (no queue group copies without computing); not probed".to_owned()
+        }
+        CopyGroup::Error(code) => {
+            format!("copy engine: not probed: {QUEUE_GROUPS_STEP} returned {}", describe_result(code))
+        }
     }
 }
 
@@ -417,8 +559,9 @@ fn verdicts(report: &ProbeReport, end: &ChildEnd, deadline: Duration) -> (String
 pub fn format_report(report: &ProbeReport, end: &ChildEnd, deadline: Duration) -> String {
     let (summary, per_device) = verdicts(report, end, deadline);
     let mut text = format!(
-        "Level Zero liveness probe: a {FILL_BYTES}-byte memory fill on each device, waited for up to {} s, in a \
-         child process killed after {} s.\n\nresult: {summary}\n",
+        "Level Zero liveness probe: a {FILL_BYTES}-byte memory fill on each device's compute engine, then on its \
+         copy engine when it has one, each waited for up to {} s, in a child process killed after {} s.\n\n\
+         result: {summary}\n",
         SYNC_TIMEOUT.as_secs(),
         deadline.as_secs()
     );
@@ -450,8 +593,21 @@ pub fn format_report(report: &ProbeReport, end: &ChildEnd, deadline: Duration) -
             text.push(')');
         }
         text.push('\n');
+        // The copy line goes before the first copy step, or after the steps when none ran.
+        let mut copy_written = false;
         for (function, code, ms) in &device.steps {
+            if function == COPY_STEPS[0]
+                && let Some(copy) = device.copy
+            {
+                let _ = writeln!(text, "  {}", copy_line(copy));
+                copy_written = true;
+            }
             let _ = writeln!(text, "  {function}: {} ({ms} ms)", describe_result(*code));
+        }
+        if let Some(copy) = device.copy
+            && !copy_written
+        {
+            let _ = writeln!(text, "  {}", copy_line(copy));
         }
         let _ = writeln!(text, "  result: {verdict}");
     }
