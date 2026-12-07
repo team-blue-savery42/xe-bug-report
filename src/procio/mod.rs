@@ -582,6 +582,7 @@ fn read_stream<R: Read>(
             Err(e) => {
                 result.outcome = ReadOutcome::Failed;
                 result.error = e.to_string();
+                result.os_error = e.raw_os_error();
                 return result;
             }
         };

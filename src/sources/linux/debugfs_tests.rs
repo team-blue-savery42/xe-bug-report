@@ -12,7 +12,7 @@ impl Reader for FsReader {
             Ok(mut data) => {
                 let truncated = data.len() as u64 > max.get();
                 data.truncate(max.get() as usize);
-                ReadResult { outcome: ReadOutcome::Read, data, truncated, error: String::new() }
+                ReadResult { outcome: ReadOutcome::Read, data, truncated, ..ReadResult::default() }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 ReadResult { outcome: ReadOutcome::Missing, ..Default::default() }
@@ -239,7 +239,7 @@ fn i915_error_state_is_taken_only_when_one_was_saved() {
 #[test]
 fn reads_become_artifacts() {
     let ok =
-        ReadResult { outcome: ReadOutcome::Read, data: b"x".to_vec(), truncated: true, error: String::new() };
+        ReadResult { outcome: ReadOutcome::Read, data: b"x".to_vec(), truncated: true, ..Default::default() };
     let p = from_read("a".into(), ok).unwrap();
     assert_eq!(p.status, Status::Truncated);
     assert_eq!(p.reason, "larger than the size cap");
@@ -255,4 +255,16 @@ fn reads_become_artifacts() {
     )
     .unwrap();
     assert_eq!((failed.status, failed.reason.as_str()), (Status::Failed, "I/O error"));
+    // ENODEV: the driver has the file, the device lacks what it describes (eDP PSR without eDP).
+    let no_device = ReadResult {
+        outcome: ReadOutcome::Failed,
+        error: "No such device (os error 19)".into(),
+        os_error: Some(crate::sys::unix::ENODEV),
+        ..Default::default()
+    };
+    let skipped = from_read("a".into(), no_device).unwrap();
+    assert_eq!(
+        (skipped.status, skipped.reason.as_str()),
+        (Status::Skipped, "not supported by this device (ENODEV)")
+    );
 }

@@ -63,11 +63,14 @@ fn classify(err: &io::Error) -> ReadOutcome {
 /// Opens `path` read-only (std adds `O_CLOEXEC`) with `O_NOCTTY` plus `extra_flags`; on failure
 /// returns the finished error result.
 fn open_for_read(path: &Path, extra_flags: i32) -> Result<File, ReadResult> {
-    OpenOptions::new()
-        .read(true)
-        .custom_flags(sys::unix::O_NOCTTY | extra_flags)
-        .open(path)
-        .map_err(|e| ReadResult { outcome: classify(&e), error: e.to_string(), ..ReadResult::default() })
+    OpenOptions::new().read(true).custom_flags(sys::unix::O_NOCTTY | extra_flags).open(path).map_err(|e| {
+        ReadResult {
+            outcome: classify(&e),
+            error: e.to_string(),
+            os_error: e.raw_os_error(),
+            ..ReadResult::default()
+        }
+    })
 }
 
 /// See [`super::read_file_bounded`].

@@ -173,6 +173,8 @@ pub struct ReadResult {
     pub truncated: bool,
     /// OS error text when `outcome != Read`.
     pub error: String,
+    /// The OS error number behind `error`, when there is one.
+    pub os_error: Option<i32>,
 }
 
 /// Bounded, hang-safe file reads handed to builtins. Implemented by the collector over `Guard`.

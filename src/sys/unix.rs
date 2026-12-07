@@ -28,6 +28,8 @@ pub const EIO: i32 = libc::EIO;
 pub const EPROTONOSUPPORT: i32 = libc::EPROTONOSUPPORT;
 /// `EAFNOSUPPORT`: the kernel has no netlink address family.
 pub const EAFNOSUPPORT: i32 = libc::EAFNOSUPPORT;
+/// `ENODEV`: a driver file that does not apply to this device (an eDP PSR status without eDP).
+pub const ENODEV: i32 = libc::ENODEV;
 
 /// The signal [`on_interrupt`] caught while an [`InterruptGuard`] is installed; 0 for none.
 static INTERRUPTED: AtomicI32 = AtomicI32::new(0);
