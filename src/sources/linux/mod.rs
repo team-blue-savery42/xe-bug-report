@@ -25,10 +25,12 @@ pub mod pmt;
 pub mod probes;
 pub mod process;
 pub mod runtime;
+pub mod selinux;
 pub mod state;
 pub mod system;
 pub mod text;
 pub mod usermode;
+pub mod wsl;
 
 #[cfg(test)]
 mod testkit;
@@ -149,7 +151,7 @@ fn builtin(
 }
 
 /// The host-wide system sources: OS, CPU, environment, containers, DMI and loader.
-fn system_sources() -> Vec<Source> {
+fn system_sources(tools: &Tools) -> Vec<Source> {
     let mut out = Vec::new();
     if Path::new("/etc/os-release").exists() {
         out.push(Source::file(
@@ -277,6 +279,7 @@ fn system_sources() -> Vec<Source> {
         Profile::Minimal,
         "Kernel and LSM settings that restrict GPU and log access, and Secure Boot.",
     ));
+    out.extend(host_feature_sources(tools));
     out.push(builtin(
         "system/dev-dri.txt",
         |reader| system::dev_dri_builtin(reader, "system/dev-dri.txt"),
@@ -339,6 +342,38 @@ fn system_sources() -> Vec<Source> {
         )
         .timeout(runtime::SOURCE_TIMEOUT),
     );
+    out
+}
+
+/// The sources that exist only on some hosts: the SELinux denials and the WSL GPU path.
+fn host_feature_sources(tools: &Tools) -> Vec<Source> {
+    let mut out = Vec::new();
+    // Only where SELinux is active: elsewhere there are no AVC denials to look for.
+    if tools.selinux {
+        out.push(
+            builtin(
+                "system/selinux-denials.txt",
+                |reader| {
+                    selinux::selinux_denials(
+                        reader,
+                        Path::new(selinux::AUDIT_LOG),
+                        "system/selinux-denials.txt",
+                    )
+                },
+                Profile::Default,
+                "SELinux denials of GPU device access from the audit log.",
+            )
+            .gate(Gate::Root),
+        );
+    }
+    if tools.wsl {
+        out.push(builtin(
+            "system/wsl.txt",
+            |reader| wsl::wsl_report(reader, Path::new("/"), "system/wsl.txt"),
+            Profile::Minimal,
+            "The WSL GPU path: /dev/dxg and the Windows driver package's Linux libraries.",
+        ));
+    }
     out
 }
 
@@ -918,7 +953,7 @@ fn tool_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
 /// The Linux table for `options` and the tools installed on the host, in order, before profile
 /// filtering. The xpu-smi views follow it ([`crate::sources::xpu_smi_views`]).
 pub fn table(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
-    let mut all = system_sources();
+    let mut all = system_sources(tools);
     all.extend(kernel_sources(options));
     all.extend(device_sources(options));
     all.extend(late_host_sources(tools));

@@ -134,6 +134,10 @@ pub struct Tools {
     pub pacman: bool,
     /// The GPU firmware tool, for the firmware versions of discrete GPUs.
     pub igsc: bool,
+    /// SELinux is active (Linux), so GPU access can be denied by policy.
+    pub selinux: bool,
+    /// This is a WSL 2 guest (Linux), which reaches the GPU through `/dev/dxg`.
+    pub wsl: bool,
     /// Firmware crash log extraction.
     pub iclg: bool,
     pub vulkaninfo: bool,
@@ -142,6 +146,28 @@ pub struct Tools {
     pub intel_gpu_top: bool,
     pub icpx: bool,
     pub coredumpctl: bool,
+}
+
+/// Whether SELinux is active.
+#[cfg(target_os = "linux")]
+fn selinux_active() -> bool {
+    std::path::Path::new("/sys/fs/selinux/enforce").exists()
+}
+
+/// Whether this is a WSL 2 guest.
+#[cfg(target_os = "linux")]
+fn wsl_guest() -> bool {
+    linux::wsl::is_wsl(std::path::Path::new("/"))
+}
+
+#[cfg(not(target_os = "linux"))]
+const fn selinux_active() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "linux"))]
+const fn wsl_guest() -> bool {
+    false
 }
 
 impl Tools {
@@ -155,6 +181,8 @@ impl Tools {
             dnf: present("dnf"),
             pacman: present("pacman"),
             igsc: present("igsc"),
+            selinux: selinux_active(),
+            wsl: wsl_guest(),
             iclg: present("iclg"),
             vulkaninfo: present("vulkaninfo"),
             eglinfo: present("eglinfo"),

@@ -18,6 +18,8 @@ full     -              system/memory-limits.txt                     Memory pres
 default  -              system/icd.txt                               OpenCL, Vulkan and EGL drivers and layers the loaders will find.
 default  -              system/umd-config.txt                        Driver configuration overrides and shader and compiler cache state.
 minimal  -              system/security.txt                          Kernel and LSM settings that restrict GPU and log access, and Secure Boot.
+default  root           system/selinux-denials.txt                   SELinux denials of GPU device access from the audit log.
+minimal  -              system/wsl.txt                               The WSL GPU path: /dev/dxg and the Windows driver package's Linux libraries.
 minimal  -              system/dev-dri.txt                           Ownership and permissions of the GPU device nodes.
 minimal  -              system/dmi.txt                               Platform vendor, model and BIOS version.
 minimal  root           system/dmi-serials/                          Platform serial numbers and UUID; omitted while redacting.
