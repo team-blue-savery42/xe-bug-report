@@ -28,6 +28,7 @@ This tool is created for my own benefit as a user of a B70 Pro card while workin
 - [Configuration file](#configuration-file)
 - [Profiles](#profiles)
 - [Exit codes](#exit-codes)
+- [Use cases](#use-cases)
 - [What is collected](#what-is-collected)
   - [Linux](#linux)
   - [Windows](#windows)
@@ -394,6 +395,14 @@ collect.
 | 0 | The archive was written, whatever was skipped. Also `--list`, `--help`, `--version`. |
 | 1 | Invalid arguments, a `--device` that is not present, a `--pid` that is not running, an `--attach` path that does not exist, an output file that already exists or cannot be created, or a write failure. Nothing was written. |
 | 124 | The backstop fired: the collection did not finish 60 seconds after the `--timeout` deadline. No archive is left behind. |
+
+## Use cases
+
+[docs/use-cases.md](docs/use-cases.md) maps what the GPU is used for (compute with Level Zero,
+OpenCL or SYCL, metrics, media, 3D, display, telemetry, errors, hangs, virtualisation) to the layers
+of the stack each use needs. For every layer it names the owner and where to report a problem, the
+commands that check it by hand on Linux and Windows, and the bundle files that record it, so a
+report can go to the right project and a missing piece of the stack shows as a missing file.
 
 ## What is collected
 

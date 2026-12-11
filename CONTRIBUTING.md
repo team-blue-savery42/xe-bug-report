@@ -39,6 +39,9 @@ shellcheck scripts/*.sh
 - `tests/bundle_linux.rs` and `tests/bundle_windows.rs` run the binary end to end and read the
   archive with the independent zip reader in `tests/common/`.
 - A change to a source row, profile or gate updates `tests/golden/` in the same commit.
+- The table in `docs/use-cases.md` is generated from `tests/use_cases/map.rs`, and a test fails
+  when they differ. After changing the map, run `XE_BLESS=1 cargo test --test use_cases` to rewrite
+  the table, and commit the document with the change.
 - Windows code must pass `cargo clippy --target x86_64-pc-windows-msvc` on Linux; the Windows tests
   run on the `windows-latest` CI runner.
 - The redaction timing test runs only in release builds:
