@@ -5,6 +5,8 @@
 pub mod dynlib;
 #[cfg(any(target_os = "linux", windows))]
 pub mod level_zero;
+#[cfg(any(target_os = "linux", windows))]
+pub mod opencl;
 #[cfg(unix)]
 pub mod unix;
 #[cfg(windows)]

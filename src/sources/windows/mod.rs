@@ -499,6 +499,16 @@ DeviceName,DriverVersion,DriverDate,InfName,DeviceID,Manufacturer,IsSigned,Signe
         "Intel driver and software installer logs, listed but not copied",
     ));
     sources.extend(level_zero_rows());
+    sources.push(
+        Source::builtin(
+            "tools/opencl.txt",
+            Box::new(|_reader| crate::sources::opencl::opencl_list("tools/opencl.txt")),
+            Profile::Default,
+            "OpenCL platforms and devices as the ICD loader reports them, where clinfo does not exist",
+        )
+        .timeout(crate::sources::opencl::SOURCE_TIMEOUT)
+        .group(TOOL_GROUP),
+    );
     if tools.vulkaninfo {
         sources.push(tool(
             "tools/vulkaninfo.txt",
