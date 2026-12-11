@@ -341,7 +341,7 @@ const NEO_OPENCL: Layer = Layer {
             "tools/clinfo-limits.txt",
             "system/gpu-runtime.txt",
         ],
-        windows: &["devices/khronos-icd.txt", "packages/umd-versions.txt"],
+        windows: &["tools/opencl.txt", "devices/khronos-icd.txt", "packages/umd-versions.txt"],
     },
 };
 
@@ -391,7 +391,7 @@ const OPENCL_LOADER: Layer = Layer {
     },
     entries: PerPlatform {
         linux: &["system/icd.txt", "system/ldconfig.txt"],
-        windows: &["devices/khronos-icd.txt", "packages/umd-versions.txt"],
+        windows: &["tools/opencl.txt", "devices/khronos-icd.txt", "packages/umd-versions.txt"],
     },
 };
 
@@ -804,11 +804,7 @@ pub const USE_CASES: &[UseCase] = &[
         unchecked: both(NOTHING),
     },
     UseCase { name: "Level Zero compute", layers: &[NEO, COMPILER, L0_LOADER], unchecked: both(NOTHING) },
-    UseCase {
-        name: "OpenCL",
-        layers: &[NEO_OPENCL, COMPILER, OPENCL_LOADER],
-        unchecked: PerPlatform { linux: NOTHING, windows: &["the OpenCL platforms and devices (no clinfo)"] },
-    },
+    UseCase { name: "OpenCL", layers: &[NEO_OPENCL, COMPILER, OPENCL_LOADER], unchecked: both(NOTHING) },
     UseCase { name: "SYCL and oneAPI", layers: &[SYCL_RUNTIME, NEO, L0_LOADER], unchecked: both(NOTHING) },
     UseCase {
         name: "GPU metrics",

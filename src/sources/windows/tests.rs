@@ -97,6 +97,7 @@ fn covers_the_golden_paths_in_order() {
             "packages/intel-logs.txt",
             "tools/level-zero.txt",
             "tools/level-zero-metrics.txt",
+            "tools/opencl.txt",
             "tools/vulkaninfo.txt",
             "tools/sycl-ls.txt",
             "tools/ocloc-version.txt",
@@ -148,7 +149,7 @@ fn every_row_is_described_and_unique() {
     for s in &sources {
         assert!(!s.why.is_empty(), "{}", s.rel_path);
         assert!(!s.rel_path.starts_with('/') && !s.rel_path.contains('\\'), "{}", s.rel_path);
-        let group = if OPTIONAL_TOOL_ROWS.contains(&s.rel_path.as_str()) {
+        let group = if OPTIONAL_TOOL_ROWS.contains(&s.rel_path.as_str()) || s.rel_path == "tools/opencl.txt" {
             "usermode"
         } else if s.rel_path.starts_with("tools/level-zero") {
             "level-zero"

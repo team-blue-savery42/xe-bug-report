@@ -42,6 +42,7 @@ packages/intel-software.txt
 packages/intel-logs.txt
 tools/level-zero.txt
 tools/level-zero-metrics.txt
+tools/opencl.txt
 tools/vulkaninfo.txt
 tools/sycl-ls.txt
 tools/ocloc-version.txt

@@ -12,6 +12,8 @@ pub mod level_zero;
 #[cfg(target_os = "linux")]
 pub mod linux;
 pub mod ocloc;
+#[cfg(any(target_os = "linux", windows))]
+pub mod opencl;
 pub mod trace;
 #[cfg(any(windows, test))]
 pub mod windows;

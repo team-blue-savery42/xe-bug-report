@@ -834,6 +834,7 @@ Notes on the Linux table:
 | default | - | `packages/intel-logs.txt` | Intel driver and software installer logs, listed but not copied |
 | default | - | `tools/level-zero.txt` | Level Zero drivers, devices, IP versions and Sysman state; the loader's driver search log |
 | default | - | `tools/level-zero-metrics.txt` | Level Zero metric groups, and whether a metric streamer and a query pool open; the runtime's metrics log |
+| default | - | `tools/opencl.txt` | OpenCL platforms and devices as the ICD loader reports them, where clinfo does not exist |
 | default | - | `tools/vulkaninfo.txt` | Vulkan loader, drivers and devices |
 | default | - | `tools/sycl-ls.txt` | SYCL platforms and devices |
 | default | - | `tools/ocloc-version.txt` | compute runtime release of the offline compiler |
@@ -911,6 +912,12 @@ Notes on the Windows table:
   only, never from the current directory or PATH. The `file:` line under `[loader]` says which file
   was loaded. The metrics check has no observation setting to report; its `access:` line says
   whether the collection ran elevated.
+- `tools/opencl.txt` stands in for `clinfo`, which Windows does not have. A child process (killed
+  after 15 seconds, in the guard group of the user-mode tools) loads `OpenCL.dll`, the ICD loader
+  the graphics driver installs in System32, the same way as the Level Zero loader, and lists each
+  platform (name, vendor, version, profile) and each device (name, type, vendor id, device, driver
+  and OpenCL C versions, compute units, clock, global memory and largest allocation). A query that
+  fails is written with its `CL_*` code and the next one runs; nothing is created on a device.
 - The `health`, `raslog` and `crashlog` views, the coredumps, firmware crash logs, `drm-ras`
   counters and the `--probe` fill exist on Linux only. GPUs are found with one PowerShell query of
   the PnP devices.
