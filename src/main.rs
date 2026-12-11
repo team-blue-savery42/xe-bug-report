@@ -36,22 +36,26 @@ const ENUMERATION_LIMIT: Duration = Duration::from_secs(5);
 fn main() {
     #[cfg(target_os = "linux")]
     if let Some(arg) = std::env::args_os().nth(1) {
-        use xe_bug_report::sources::linux::{level_zero_info, liveness};
+        use xe_bug_report::sources::linux::{level_zero_info, level_zero_metrics, liveness};
         if arg == liveness::CHILD_ARG {
             level_zero_child(liveness::child_main, || !liveness::work_pending());
         }
         if arg == level_zero_info::CHILD_ARG {
             level_zero_child(level_zero_info::child_main, || false);
         }
+        if arg == level_zero_metrics::CHILD_ARG {
+            level_zero_child(level_zero_metrics::child_main, || false);
+        }
     }
     std::process::exit(real_main());
 }
 
 /// A Level Zero child (the `--probe` fill of `sources::linux::liveness`, the enumeration of
-/// `sources::linux::level_zero_info`): writes its report to stdout, then ends through the normal
+/// `sources::linux::level_zero_info`, the metrics check of `sources::linux::level_zero_metrics`): writes its report to stdout, then ends through the normal
 /// process exit when `exit_cleanly` says the driver has nothing left on the GPU (its exit handlers
 /// then stop the runtime's engine batches), else with `_exit`, so a driver whose exit handlers hang
-/// on a wedged GPU cannot keep it alive. The enumeration submits no work and keeps `_exit`.
+/// on a wedged GPU cannot keep it alive. The enumeration and the metrics check submit no work and
+/// keep `_exit`.
 #[cfg(target_os = "linux")]
 fn level_zero_child(child_main: fn(&mut dyn Write) -> i32, exit_cleanly: fn() -> bool) -> ! {
     let code = child_main(&mut std::io::stdout().lock());

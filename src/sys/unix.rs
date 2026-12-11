@@ -372,6 +372,8 @@ pub fn exit_immediately(code: i32) -> ! {
 pub mod level_zero {
     use std::ffi::{CStr, c_char, c_void};
 
+    pub mod metrics;
+
     /// `ze_result_t`.
     pub type ZeResult = u32;
     /// `ZE_RESULT_SUCCESS`.
@@ -513,6 +515,7 @@ pub mod level_zero {
     pub struct LevelZero {
         functions: Functions,
         queries: Queries,
+        metrics: metrics::MetricFunctions,
     }
 
     /// The text of the last `dlopen`/`dlsym` error.
@@ -610,7 +613,9 @@ pub mod level_zero {
             // SAFETY: as above; each optional entry point's type is its `ze_api.h`/`zes_api.h`
             // signature.
             let queries = unsafe { Queries::resolve(library) };
-            Ok(Self { functions, queries })
+            // SAFETY: as above, for the `zet_api.h` entry points.
+            let metrics = unsafe { metrics::MetricFunctions::resolve(library) };
+            Ok(Self { functions, queries, metrics })
         }
 
         /// `zeInit(flags)`.

@@ -128,7 +128,10 @@ Windows (all but `xpu-smi`, `vulkaninfo`, `sycl-ls`, `ocloc` and `unitrace` ship
 Related Intel projects:
 
 - [Level Zero loader](https://github.com/oneapi-src/level-zero): needed by
-  `xpu-smi`, `tools/level-zero.txt` and `--probe`.
+  `xpu-smi`, `tools/level-zero.txt`, `tools/level-zero-metrics.txt` and `--probe`.
+- [Metrics Discovery](https://github.com/intel/metrics-discovery) and
+  [Metrics Library](https://github.com/intel/metrics-library): what `tools/level-zero-metrics.txt`
+  checks; the compute runtime loads them for GPU metrics.
 - [Intel Graphics Compute Runtime](https://github.com/intel/compute-runtime): defines
   the debug keys recorded in `system/env.txt`.
 - [igsc](https://github.com/intel/igsc): GPU firmware update tool; only its read-only
@@ -492,6 +495,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | default | device_access | `tools/clinfo-limits.txt` | Largest single allocation and global memory size of each OpenCL device. |
 | default | device_access | `tools/vainfo.txt` | Video acceleration driver, version and supported profiles. |
 | default | device_access | `tools/level-zero.txt` | Level Zero drivers, devices, IP versions and Sysman state; the loader's driver search log. |
+| default | device_access | `tools/level-zero-metrics.txt` | Level Zero metric groups, and whether a metric streamer and a query pool open; the runtime's metrics log. |
 | default | device_access | `tools/vulkaninfo.txt` | Vulkan loader, drivers and devices. |
 | default | device_access | `tools/eglinfo.txt` | EGL and OpenGL renderer and driver version per platform. |
 | default | device_access | `tools/sycl-ls.txt` | SYCL platforms and devices. |
@@ -663,7 +667,8 @@ Notes on the Linux table:
   runtime library in the loader cache (`libigc`, `libigdfcl`, `libiga64`, `libopencl-clang`,
   `libze_intel_gpu`, its `_legacy1` build for older GPUs, `libze_intel_npu`, `libze_loader`, the
   validation and tracing layers, `libigdrcl`, `libigdgmm`, `libOpenCL`, `libsycl`, the Unified
-  Runtime loader and Level Zero adapters, and `libpti`), the path the cache gives and the file it
+  Runtime loader and Level Zero adapters, `libpti`, and Metrics Discovery (`libigdmd`) and the
+  Metrics Library (`libigdml`)), the path the cache gives and the file it
   finally resolves to, whose name carries the library version (`libze_loader.so.1.32.0`). This is
   what a process would load, which can differ from the package list when a runtime was built from
   source or copied into `/usr/local` or `/opt`. IGC does not record its release in `libigc.so` (its
@@ -708,6 +713,21 @@ Notes on the Linux table:
   `ZEL_LOADER_LOG_CONSOLE=1`, so nothing is written to `~/.oneapi_logs`, and
   `ZE_ENABLE_LOADER_DEBUG_TRACE=1`); those lines, which say which driver libraries the loader found,
   loaded or rejected and why, are kept under `[loader log]`.
+- `tools/level-zero-metrics.txt` checks GPU metrics the way a profiler uses them. A child process
+  (killed after 20 seconds, in the guard group of the enumeration) starts with
+  `ZET_ENABLE_METRICS=1` and lists each device's metric groups (name, sampling type, domain and
+  metric count). It then activates one time-based group (`ComputeBasic` where there is one), opens
+  a metric streamer on it and reads what it collected in 200 ms, then activates one event-based
+  group and creates a query pool and a query from it. Each group is deactivated afterwards and no
+  work is submitted. The file starts with the observation settings (`observation_paranoid`,
+  `perf_stream_paranoid`) and whether the collection ran as root, then one `result:` line per device
+  with the first call that failed. With the setting at 1, opening a streamer needs root,
+  CAP_PERFMON or CAP_SYS_ADMIN; without them the runtime reports errors that do not say so (on a
+  B70, an unknown error from the streamer and an invalid argument from the query pool), and a
+  `hint:` line points at the setting. Without Metrics Discovery
+  `zeInit` itself fails with `ZE_RESULT_ERROR_DEPENDENCY_UNAVAILABLE` in a process that sets
+  `ZET_ENABLE_METRICS=1`, and a `hint:` line says that too. The runtime's metrics log
+  (`NEOReadDebugKeys=1`, `PrintL0MetricLogs=7`, debug level) is kept under `[runtime log]`.
 - `system/drm-clients.txt` lists the processes that hold a DRM device node open and the `drm-*`
   usage lines of each (memory per region, engine time). Without root only the caller's own processes
   can be listed, and the source is then `truncated` with `needs root`. Every read goes through the
@@ -903,7 +923,7 @@ and the manifest `gate` entry use these five names:
 | Gate | Needs (exact text) | Covers |
 |---|---|---|
 | `kernel_log` | root, CAP_SYSLOG, membership of the 'adm' or 'systemd-journal' group, or sysctl kernel.dmesg_restrict=0 | `kernel/kmsg.txt`, `kernel/kmsg-prev-boot.txt`, `system/syslog` |
-| `device_access` | membership of the 'render' group, or root | the `xpu-smi` queries, `clinfo`, `vainfo`, `vulkaninfo`, `eglinfo`, `sycl-ls`, `intel_gpu_top`, the Level Zero enumeration (`tools/level-zero.txt`), the `--probe` fill |
+| `device_access` | membership of the 'render' group, or root | the `xpu-smi` queries, `clinfo`, `vainfo`, `vulkaninfo`, `eglinfo`, `sycl-ls`, `intel_gpu_top`, the Level Zero enumeration (`tools/level-zero.txt`), the Level Zero metrics check (`tools/level-zero-metrics.txt`), the `--probe` fill |
 | `root` | root | debugfs, coredumps, the i915 error state, firmware crash logs, the `igsc` firmware versions, the SELinux audit log, the `--trace` recording, `drm-ras` counters, owner-only sysfs attributes, most `xe` module parameters, the `drm.debug` mask, DMI serial numbers, `iclg` crash logs, the detailed `xpu-smi discovery` (DMI tables), other users' DRM clients, and the environment, libraries and wait channels of another user's `--pid` process (the process's own user can read them too) |
 | `sys_admin` | root or CAP_SYS_ADMIN | PCI configuration space beyond the first 64 bytes: `lspci -vvv` link and AER detail, `lspci -xxxx`; `/proc/iomem` addresses |
 | `elevated` | an elevated (Administrator) prompt | Windows: `dumps/listings.txt`, `dumps/wer-kernel-reports.txt`, `system/power-requests.txt`, `system/bcdedit.txt`, the `--trace` recording |
@@ -1199,8 +1219,9 @@ A GPU problem often comes with a hung driver, and a hung read must not hang the 
   seconds, so a driver call that never returns costs the child, never the collection; the report
   then says which call it was in. It ends without running the driver's exit handlers, which can hang
   on a wedged GPU. A child in uninterruptible sleep in the driver cannot be killed (see below); the
-  collector stops waiting for it about 2 seconds after the kill. `tools/level-zero.txt` loads the
-  driver the same way, in a child of its own that submits nothing and is killed after 15 seconds.
+  collector stops waiting for it about 2 seconds after the kill. `tools/level-zero.txt` and
+  `tools/level-zero-metrics.txt` load the driver the same way, each in a child of its own that
+  submits nothing, killed after 15 and 20 seconds.
 - `--trace` waits for the recording before the collection. Each recorder call has a limit:
   `trace-cmd start`, `stop` and `reset` and `wpr -start` 60 seconds, `trace-cmd extract` and
   `wpr -stop` 3 minutes. While it records and stops, Ctrl+C (SIGINT and SIGTERM on Linux, Ctrl+C
