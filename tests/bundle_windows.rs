@@ -95,6 +95,8 @@ fn list_full_names_only_known_paths() {
         "tools/sycl-ls.txt",
         "tools/ocloc-version.txt",
         "tools/unitrace-version.txt",
+        "tools/vpl-inspect.txt",
+        "tools/vpl-inspect-caps.txt",
     ];
     for path in golden.iter().filter(|p| !p.starts_with("xpu-smi/") && !optional.contains(p)) {
         assert!(rows.iter().any(|r| r.path == *path), "{path} is missing from --list --full");

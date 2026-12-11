@@ -95,6 +95,7 @@ Linux:
 | `pacman` | pacman | `packages/pacman*.txt` |
 | `clinfo` | [clinfo](https://github.com/Oblomov/clinfo) | `tools/clinfo*.txt` |
 | `vainfo` | [libva-utils](https://github.com/intel/libva-utils) | `tools/vainfo.txt` |
+| `vpl-inspect` | [VPL tools](https://github.com/intel/libvpl-tools) | `tools/vpl-inspect*.txt` |
 | `vulkaninfo` | Vulkan-Tools | `tools/vulkaninfo.txt` |
 | `eglinfo` | Mesa demos | `tools/eglinfo.txt` |
 | `sycl-ls` | [Intel oneAPI DPC++](https://github.com/intel/llvm) | `tools/sycl-ls.txt` |
@@ -103,7 +104,8 @@ Linux:
 | `trace-cmd` | [trace-cmd](https://git.kernel.org/pub/scm/utils/trace-cmd/trace-cmd.git) | `tools/gpu-trace.*` (`--trace`) |
 | `unitrace` | [Intel PTI-GPU](https://github.com/intel/pti-gpu) | `tools/unitrace-version.txt` |
 
-Windows (all but `xpu-smi`, `vulkaninfo`, `sycl-ls`, `ocloc` and `unitrace` ship with Windows):
+Windows (all but `xpu-smi`, `vulkaninfo`, `sycl-ls`, `ocloc`, `unitrace` and `vpl-inspect` ship
+with Windows):
 
 | Tool | From | Collects |
 |---|---|---|
@@ -124,6 +126,7 @@ Windows (all but `xpu-smi`, `vulkaninfo`, `sycl-ls`, `ocloc` and `unitrace` ship
 | `sycl-ls` | [Intel oneAPI DPC++](https://github.com/intel/llvm) | `tools/sycl-ls.txt` |
 | `ocloc` | [Intel Graphics Compute Runtime](https://github.com/intel/compute-runtime) or oneAPI | `tools/ocloc-version.txt` |
 | `unitrace` | [Intel PTI-GPU](https://github.com/intel/pti-gpu) | `tools/unitrace-version.txt` |
+| `vpl-inspect` | [VPL tools](https://github.com/intel/libvpl-tools) | `tools/vpl-inspect*.txt` |
 
 Related Intel projects:
 
@@ -494,6 +497,8 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | default | device_access | `tools/clinfo-list.txt` | OpenCL platforms and devices, one line each. |
 | default | device_access | `tools/clinfo-limits.txt` | Largest single allocation and global memory size of each OpenCL device. |
 | default | device_access | `tools/vainfo.txt` | Video acceleration driver, version and supported profiles. |
+| default | device_access | `tools/vpl-inspect.txt` | VPL implementations the dispatcher finds: library, acceleration mode, API version, device. |
+| full | device_access | `tools/vpl-inspect-caps.txt` | Decoder, encoder and VPP capabilities of each VPL implementation. |
 | default | device_access | `tools/level-zero.txt` | Level Zero drivers, devices, IP versions and Sysman state; the loader's driver search log. |
 | default | device_access | `tools/level-zero-metrics.txt` | Level Zero metric groups, and whether a metric streamer and a query pool open; the runtime's metrics log. |
 | default | device_access | `tools/vulkaninfo.txt` | Vulkan loader, drivers and devices. |
@@ -526,7 +531,7 @@ Notes on the Linux table:
   `packages/dpkg.txt` only where `dpkg-query` is; `packages/pacman.txt` and
   `packages/pacman-log.txt` only where `pacman` is. A missing tool is "not installed", never "needs
   root". The same holds for the user-mode tools `vulkaninfo`, `eglinfo`, `sycl-ls`, `intel_gpu_top`,
-  `icpx` and `coredumpctl`: a row exists only where the tool is on PATH. `clinfo` and `vainfo` always
+  `icpx`, `vpl-inspect` and `coredumpctl`: a row exists only where the tool is on PATH. `clinfo` and `vainfo` always
   have a row.
 - `packages/apt-origin.txt` exists only where `dpkg-query` and `apt-cache` are installed,
   `packages/dnf-origin.txt` only where `dnf` is and `packages/pacman-origin.txt` only where `pacman`
@@ -689,6 +694,10 @@ Notes on the Linux table:
   often the first suspect when a large allocation fails) and `CL_DEVICE_GLOBAL_MEM_SIZE`, from
   `clinfo --raw --prop ...`. An older `clinfo` without `--prop` ignores the option and prints the whole
   raw listing; only those lines are kept. The full dump is `tools/clinfo.txt` (`--full`).
+- `tools/vpl-inspect.txt` is `vpl-inspect -b`: each VPL implementation the dispatcher finds (on
+  Linux the GPU runtime `libmfx-gen.so`), its library path, acceleration mode (VA-API, D3D11), API
+  version and device id. The decoder, encoder and VPP capabilities of `vpl-inspect` without options
+  run to some 100 KiB and are in `tools/vpl-inspect-caps.txt` (`--full`).
 - `tools/vulkaninfo.txt`, `tools/eglinfo.txt`, `tools/clinfo-list.txt`, `tools/vainfo.txt` and the
   other tool rows confirm which user-mode driver was actually loaded. They open the render node and
   load the driver, so they run in a guard group of their own. A tool that runs into its time limit
@@ -839,6 +848,8 @@ Notes on the Linux table:
 | default | - | `tools/sycl-ls.txt` | SYCL platforms and devices |
 | default | - | `tools/ocloc-version.txt` | compute runtime release of the offline compiler |
 | default | - | `tools/unitrace-version.txt` | version of the Level Zero, OpenCL and SYCL application tracer |
+| default | - | `tools/vpl-inspect.txt` | VPL implementations the dispatcher finds: library, acceleration mode, API version, device |
+| full | - | `tools/vpl-inspect-caps.txt` | decoder, encoder and VPP capabilities of each VPL implementation |
 | minimal | elevated | `tools/gpu-trace.txt` | the WPR calls of --trace, their output and how long the recording ran |
 | minimal | elevated | `tools/gpu-trace.etl` | WPR GPU and light Video trace of --trace, for GPUView or Windows Performance Analyzer |
 | full | - | `tools/dxdiag/` | DirectX diagnostic report |
@@ -864,7 +875,7 @@ Notes on the Windows table:
   to something other than `0`, compute-runtime debug keys are recorded too, but only names on the
   runtime's own debug-key list (bare or with a `NEO_OCL_`, `NEO_L0_` or `NEO_` prefix); values are
   cut at 512 characters and nothing else in the environment is recorded. The file ends with where
-  `xpu-smi`, `vulkaninfo`, `sycl-ls`, `ocloc`, `unitrace` and `wpr` were found (the configuration
+  `xpu-smi`, `vulkaninfo`, `sycl-ls`, `ocloc`, `unitrace`, `vpl-inspect` and `wpr` were found (the configuration
   file, then PATH), one `# <tool>: <path>` line each.
 - `system/isolation.txt`: `Win32_DeviceGuard` answers only in an elevated prompt; the file says so
   when it is empty.
@@ -887,8 +898,9 @@ Notes on the Windows table:
   (bus 0). A link below its maximum can be power saving at idle; compare under load. A discrete
   Arc GPU sits behind a PCIe switch on its card: Windows reports only the link from that switch to
   the GPU (2.5 GT/s x1), not the slot link, and the file says so in a `link note` line.
-- `tools/vulkaninfo.txt`, `tools/sycl-ls.txt`, `tools/ocloc-version.txt` and
-  `tools/unitrace-version.txt` exist only where the tool is found (PATH or the configuration file).
+- `tools/vulkaninfo.txt`, `tools/sycl-ls.txt`, `tools/ocloc-version.txt`,
+  `tools/unitrace-version.txt` and `tools/vpl-inspect*.txt` exist only where the tool is found (PATH
+  or the configuration file).
   They load the user-mode driver, so they run in a guard group of their own with a 20 s limit.
   `tools/ocloc-version.txt` has the same `ocloc --version` and `ocloc query` report as the top of
   `system/gpu-runtime.txt` on Linux (50 s limit); the ocloc of oneAPI 2025.1 rejects `--version`,
@@ -939,7 +951,7 @@ and the manifest `gate` entry use these five names:
 | Gate | Needs (exact text) | Covers |
 |---|---|---|
 | `kernel_log` | root, CAP_SYSLOG, membership of the 'adm' or 'systemd-journal' group, or sysctl kernel.dmesg_restrict=0 | `kernel/kmsg.txt`, `kernel/kmsg-prev-boot.txt`, `system/syslog` |
-| `device_access` | membership of the 'render' group, or root | the `xpu-smi` queries, `clinfo`, `vainfo`, `vulkaninfo`, `eglinfo`, `sycl-ls`, `intel_gpu_top`, the Level Zero enumeration (`tools/level-zero.txt`), the Level Zero metrics check (`tools/level-zero-metrics.txt`), the `--probe` fill |
+| `device_access` | membership of the 'render' group, or root | the `xpu-smi` queries, `clinfo`, `vainfo`, `vpl-inspect`, `vulkaninfo`, `eglinfo`, `sycl-ls`, `intel_gpu_top`, the Level Zero enumeration (`tools/level-zero.txt`), the Level Zero metrics check (`tools/level-zero-metrics.txt`), the `--probe` fill |
 | `root` | root | debugfs, coredumps, the i915 error state, firmware crash logs, the `igsc` firmware versions, the SELinux audit log, the `--trace` recording, `drm-ras` counters, owner-only sysfs attributes, most `xe` module parameters, the `drm.debug` mask, DMI serial numbers, `iclg` crash logs, the detailed `xpu-smi discovery` (DMI tables), other users' DRM clients, and the environment, libraries and wait channels of another user's `--pid` process (the process's own user can read them too) |
 | `sys_admin` | root or CAP_SYS_ADMIN | PCI configuration space beyond the first 64 bytes: `lspci -vvv` link and AER detail, `lspci -xxxx`; `/proc/iomem` addresses |
 | `elevated` | an elevated (Administrator) prompt | Windows: `dumps/listings.txt`, `dumps/wer-kernel-reports.txt`, `system/power-requests.txt`, `system/bcdedit.txt`, the `--trace` recording |

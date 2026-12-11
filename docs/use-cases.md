@@ -66,11 +66,7 @@ runtime, VA-API or VPL calls to the media driver, Vulkan or OpenGL calls to Mesa
 | VA-API (libva) | [libva](https://github.com/intel/libva): [issues](https://github.com/intel/libva/issues) | `vainfo --display drm`<br>`ldconfig -N -v 2>/dev/null \| grep libva`<br>bundle: `tools/vainfo.txt`, `system/ldconfig.txt`, `packages/dpkg.txt` or `packages/rpm.txt` or `packages/pacman.txt` | - |
 | Media driver (iHD) | [media-driver](https://github.com/intel/media-driver): [issues](https://github.com/intel/media-driver/issues) | `LIBVA_DRIVER_NAME=iHD vainfo --display drm`<br>bundle: `tools/vainfo.txt`, `packages/dpkg.txt` or `packages/rpm.txt` or `packages/pacman.txt` | - |
 | Graphics memory manager (gmmlib) | [gmmlib](https://github.com/intel/gmmlib): [issues](https://github.com/intel/gmmlib/issues) | `ldconfig -N -v 2>/dev/null \| grep libigdgmm`<br>bundle: `system/ldconfig.txt`, `packages/dpkg.txt` or `packages/rpm.txt` or `packages/pacman.txt` | - |
-| VPL dispatcher and GPU runtime | [libvpl](https://github.com/intel/libvpl): [issues](https://github.com/intel/libvpl/issues)<br>[vpl-gpu-rt](https://github.com/intel/vpl-gpu-rt): [issues](https://github.com/intel/vpl-gpu-rt/issues) | `ldconfig -N -v 2>/dev/null \| grep -E 'libvpl\|libmfx-gen'`<br>bundle: `system/ldconfig.txt`, `packages/dpkg.txt` or `packages/rpm.txt` or `packages/pacman.txt` | `Get-ChildItem $env:SystemRoot\System32\DriverStore\FileRepository\iigd*\libmfx*.dll \| ForEach-Object VersionInfo`<br>bundle: `packages/umd-versions.txt` |
-
-Not checked yet on Linux: the VPL runtime's capabilities (vpl-inspect).
-
-Not checked yet on Windows: the VPL runtime's capabilities (vpl-inspect).
+| VPL dispatcher and GPU runtime | [libvpl](https://github.com/intel/libvpl): [issues](https://github.com/intel/libvpl/issues)<br>[vpl-gpu-rt](https://github.com/intel/vpl-gpu-rt): [issues](https://github.com/intel/vpl-gpu-rt/issues) | `vpl-inspect -b`<br>`ldconfig -N -v 2>/dev/null \| grep -E 'libvpl\|libmfx-gen'`<br>bundle: `tools/vpl-inspect.txt`, `tools/vpl-inspect-caps.txt`, `system/ldconfig.txt`, `packages/dpkg.txt` or `packages/rpm.txt` or `packages/pacman.txt` | `vpl-inspect -b`<br>`Get-ChildItem $env:SystemRoot\System32\DriverStore\FileRepository\iigd*\libmfx*.dll \| ForEach-Object VersionInfo`<br>bundle: `tools/vpl-inspect.txt`, `tools/vpl-inspect-caps.txt`, `packages/umd-versions.txt` |
 
 ## 3D graphics
 

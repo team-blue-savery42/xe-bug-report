@@ -47,6 +47,8 @@ tools/vulkaninfo.txt
 tools/sycl-ls.txt
 tools/ocloc-version.txt
 tools/unitrace-version.txt
+tools/vpl-inspect.txt
+tools/vpl-inspect-caps.txt
 tools/dxdiag/
 kernel/
 xpu-smi/discovery.json

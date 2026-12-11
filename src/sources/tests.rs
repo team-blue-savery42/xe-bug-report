@@ -47,6 +47,7 @@ const DEBIAN: Tools = Tools {
     intel_gpu_top: false,
     icpx: false,
     coredumpctl: false,
+    vpl_inspect: false,
 };
 const WITH_ICLG: Tools = Tools { rpm: true, iclg: true, ..DEBIAN };
 /// Every tool the table knows: the golden table lists every row this makes possible.
@@ -67,6 +68,7 @@ const ALL_TOOLS: Tools = Tools {
     intel_gpu_top: true,
     icpx: true,
     coredumpctl: true,
+    vpl_inspect: true,
 };
 
 fn table(options: &SourceOptions) -> Vec<Source> {

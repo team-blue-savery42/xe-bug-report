@@ -317,6 +317,7 @@ fn env_txt_ends_with_where_each_tool_was_found() {
     assert_eq!(
         tool_locations(find),
         "# xpu-smi: (not found)\n# vulkaninfo: (not found)\n# sycl-ls: (not found)\n\
-         # ocloc: C:\\oneAPI\\ocloc.exe\n# unitrace: (not found)\n# wpr: (not found)\n"
+         # ocloc: C:\\oneAPI\\ocloc.exe\n# unitrace: (not found)\n# vpl-inspect: (not found)\n\
+         # wpr: (not found)\n"
     );
 }
