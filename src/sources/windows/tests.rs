@@ -7,8 +7,14 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 /// The rows that exist only where their tool is installed.
-const OPTIONAL_TOOL_ROWS: &[&str] =
-    &["tools/vulkaninfo.txt", "tools/sycl-ls.txt", "tools/ocloc-version.txt", "tools/unitrace-version.txt"];
+const OPTIONAL_TOOL_ROWS: &[&str] = &[
+    "tools/vulkaninfo.txt",
+    "tools/sycl-ls.txt",
+    "tools/ocloc-version.txt",
+    "tools/unitrace-version.txt",
+    "tools/vpl-inspect.txt",
+    "tools/vpl-inspect-caps.txt",
+];
 
 fn rows_with(options: &SourceOptions, tools: UserModeTools) -> Vec<Source> {
     table_for(
@@ -25,7 +31,7 @@ fn rows(options: &SourceOptions) -> Vec<Source> {
 }
 
 fn all_tools() -> UserModeTools {
-    UserModeTools { vulkaninfo: true, sycl_ls: true, ocloc: true, unitrace: true }
+    UserModeTools { vulkaninfo: true, sycl_ls: true, ocloc: true, unitrace: true, vpl_inspect: true }
 }
 
 fn row<'a>(sources: &'a [Source], rel: &str) -> &'a Source {
@@ -102,6 +108,8 @@ fn covers_the_golden_paths_in_order() {
             "tools/sycl-ls.txt",
             "tools/ocloc-version.txt",
             "tools/unitrace-version.txt",
+            "tools/vpl-inspect.txt",
+            "tools/vpl-inspect-caps.txt",
             "tools/dxdiag/",
         ]
     );
@@ -115,19 +123,27 @@ fn covers_the_golden_paths_in_order() {
 fn each_tool_row_follows_its_tool() {
     let options = SourceOptions::default();
     for (tools, rel) in [
-        (UserModeTools { vulkaninfo: true, ..UserModeTools::default() }, "tools/vulkaninfo.txt"),
-        (UserModeTools { sycl_ls: true, ..UserModeTools::default() }, "tools/sycl-ls.txt"),
-        (UserModeTools { ocloc: true, ..UserModeTools::default() }, "tools/ocloc-version.txt"),
-        (UserModeTools { unitrace: true, ..UserModeTools::default() }, "tools/unitrace-version.txt"),
+        (UserModeTools { vulkaninfo: true, ..UserModeTools::default() }, &["tools/vulkaninfo.txt"][..]),
+        (UserModeTools { sycl_ls: true, ..UserModeTools::default() }, &["tools/sycl-ls.txt"]),
+        (UserModeTools { ocloc: true, ..UserModeTools::default() }, &["tools/ocloc-version.txt"]),
+        (UserModeTools { unitrace: true, ..UserModeTools::default() }, &["tools/unitrace-version.txt"]),
+        (
+            UserModeTools { vpl_inspect: true, ..UserModeTools::default() },
+            &["tools/vpl-inspect.txt", "tools/vpl-inspect-caps.txt"],
+        ),
     ] {
         let sources = rows_with(&options, tools);
         let present: Vec<&str> =
             sources.iter().map(|s| s.rel_path.as_str()).filter(|p| OPTIONAL_TOOL_ROWS.contains(p)).collect();
-        assert_eq!(present, [rel]);
+        assert_eq!(present, rel);
     }
     let sources = rows_with(&options, all_tools());
     assert_eq!(argv(row(&sources, "tools/vulkaninfo.txt")), ["vulkaninfo", "--summary"]);
     assert_eq!(argv(row(&sources, "tools/sycl-ls.txt")), ["sycl-ls"]);
+    assert_eq!(argv(row(&sources, "tools/vpl-inspect.txt")), ["vpl-inspect", "-b"]);
+    assert_eq!(row(&sources, "tools/vpl-inspect.txt").profile, Profile::Default);
+    assert_eq!(argv(row(&sources, "tools/vpl-inspect-caps.txt")), ["vpl-inspect"]);
+    assert_eq!(row(&sources, "tools/vpl-inspect-caps.txt").profile, Profile::Full);
     // The ocloc of oneAPI on Windows rejects --version; the row runs the shared report instead.
     let ocloc = row(&sources, "tools/ocloc-version.txt");
     assert!(matches!(ocloc.spec, Spec::Builtin(_)));
@@ -138,7 +154,8 @@ fn each_tool_row_follows_its_tool() {
         if *rel != "tools/ocloc-version.txt" {
             assert_eq!(s.timeout, Duration::from_secs(20), "{rel}");
         }
-        assert_eq!(s.profile, Profile::Default, "{rel}");
+        let profile = if *rel == "tools/vpl-inspect-caps.txt" { Profile::Full } else { Profile::Default };
+        assert_eq!(s.profile, profile, "{rel}");
         assert_eq!(s.gate, Gate::None, "{rel}");
     }
 }

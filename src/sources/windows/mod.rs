@@ -28,13 +28,14 @@ const TOOL_GROUP: &str = "usermode";
 
 /// The optional user-mode tools a row is added for only when they are installed; none ships with
 /// Windows. `vulkaninfo` comes with the Vulkan runtime or SDK, `sycl-ls` and `ocloc` with oneAPI,
-/// `unitrace` with the profiling tools.
+/// `unitrace` with the profiling tools, `vpl-inspect` with the VPL tools.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct UserModeTools {
     pub vulkaninfo: bool,
     pub sycl_ls: bool,
     pub ocloc: bool,
     pub unitrace: bool,
+    pub vpl_inspect: bool,
 }
 
 impl UserModeTools {
@@ -47,6 +48,7 @@ impl UserModeTools {
             sycl_ls: present("sycl-ls"),
             ocloc: present("ocloc"),
             unitrace: present("unitrace"),
+            vpl_inspect: present("vpl-inspect"),
         }
     }
 }
@@ -528,6 +530,23 @@ DeviceName,DriverVersion,DriverDate,InfName,DeviceID,Manufacturer,IsSigned,Signe
             &["unitrace", "--version"],
             "version of the Level Zero, OpenCL and SYCL application tracer",
         ));
+    }
+    if tools.vpl_inspect {
+        sources.push(tool(
+            "tools/vpl-inspect.txt",
+            &["vpl-inspect", "-b"],
+            "VPL implementations the dispatcher finds: library, acceleration mode, API version, device",
+        ));
+        sources.push(
+            command(
+                "tools/vpl-inspect-caps.txt",
+                &["vpl-inspect"],
+                Profile::Full,
+                TOOL_TIMEOUT,
+                "decoder, encoder and VPP capabilities of each VPL implementation",
+            )
+            .group(TOOL_GROUP),
+        );
     }
     if let Some(recording) = &options.trace {
         sources.extend(trace::sources(recording, elevated));

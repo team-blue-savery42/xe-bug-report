@@ -494,15 +494,16 @@ const VPL: Layer = Layer {
     name: "VPL dispatcher and GPU runtime",
     projects: &[LIBVPL, VPL_RUNTIME],
     checks: PerPlatform {
-        linux: &["ldconfig -N -v 2>/dev/null | grep -E 'libvpl|libmfx-gen'"],
+        linux: &["vpl-inspect -b", "ldconfig -N -v 2>/dev/null | grep -E 'libvpl|libmfx-gen'"],
         windows: &[
+            "vpl-inspect -b",
             "Get-ChildItem $env:SystemRoot\\System32\\DriverStore\\FileRepository\\iigd*\\libmfx*.dll | \
              ForEach-Object VersionInfo",
         ],
     },
     entries: PerPlatform {
-        linux: &["system/ldconfig.txt", PACKAGE_LISTS],
-        windows: &["packages/umd-versions.txt"],
+        linux: &["tools/vpl-inspect.txt", "tools/vpl-inspect-caps.txt", "system/ldconfig.txt", PACKAGE_LISTS],
+        windows: &["tools/vpl-inspect.txt", "tools/vpl-inspect-caps.txt", "packages/umd-versions.txt"],
     },
 };
 
@@ -811,11 +812,7 @@ pub const USE_CASES: &[UseCase] = &[
         layers: &[OBSERVATION_ACCESS, MDAPI, METRICS_LIB, L0_METRICS],
         unchecked: both(NOTHING),
     },
-    UseCase {
-        name: "Media",
-        layers: &[VA_API, MEDIA, MEMORY_MANAGER, VPL],
-        unchecked: both(&["the VPL runtime's capabilities (vpl-inspect)"]),
-    },
+    UseCase { name: "Media", layers: &[VA_API, MEDIA, MEMORY_MANAGER, VPL], unchecked: both(NOTHING) },
     UseCase { name: "3D graphics", layers: &[MESA_DRIVERS, VULKAN, DIRECTX], unchecked: both(NOTHING) },
     UseCase { name: "Display", layers: &[KMS, COMPOSITOR], unchecked: both(NOTHING) },
     UseCase {

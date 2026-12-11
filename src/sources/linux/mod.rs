@@ -907,6 +907,20 @@ fn tool_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
         Profile::Default,
         "Video acceleration driver, version and supported profiles.",
     ));
+    if tools.vpl_inspect {
+        out.push(tool_source(
+            "tools/vpl-inspect.txt",
+            &["vpl-inspect", "-b"],
+            Profile::Default,
+            "VPL implementations the dispatcher finds: library, acceleration mode, API version, device.",
+        ));
+        out.push(tool_source(
+            "tools/vpl-inspect-caps.txt",
+            &["vpl-inspect"],
+            Profile::Full,
+            "Decoder, encoder and VPP capabilities of each VPL implementation.",
+        ));
+    }
     out.push(
         builtin(
             "tools/level-zero.txt",

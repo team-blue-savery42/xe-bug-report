@@ -153,6 +153,8 @@ pub struct Tools {
     pub intel_gpu_top: bool,
     pub icpx: bool,
     pub coredumpctl: bool,
+    /// The VPL capabilities report of the VPL tools.
+    pub vpl_inspect: bool,
 }
 
 /// Whether SELinux is active.
@@ -198,6 +200,7 @@ impl Tools {
             intel_gpu_top: present("intel_gpu_top"),
             icpx: present("icpx"),
             coredumpctl: present("coredumpctl"),
+            vpl_inspect: present("vpl-inspect"),
         }
     }
 }

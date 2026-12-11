@@ -225,7 +225,8 @@ pub fn produce_environment() -> Vec<Produced> {
 }
 
 /// The diagnostic tools whose location `system/env.txt` records.
-pub const ENV_TOOLS: &[&str] = &["xpu-smi", "vulkaninfo", "sycl-ls", "ocloc", "unitrace", "wpr"];
+pub const ENV_TOOLS: &[&str] =
+    &["xpu-smi", "vulkaninfo", "sycl-ls", "ocloc", "unitrace", "vpl-inspect", "wpr"];
 
 /// One `# <tool>: <path>` line per [`ENV_TOOLS`] entry, as `find` (the configuration file, then
 /// PATH) resolves it, or `(not found)`.
