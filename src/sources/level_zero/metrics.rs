@@ -14,28 +14,26 @@
 //! submitted to the GPU.
 //!
 //! The child runs with the runtime's metrics log switched on ([`METRICS_ENV`]); those lines are
-//! kept in a section of their own. Like [`super::level_zero_info`], whose line protocol it uses, it
+//! kept in a section of their own. Like [`super::info`], whose line protocol it uses, it
 //! runs in a child process killed with its process group at [`CHILD_DEADLINE`].
 
 use std::fmt::Write as _;
 use std::io::Write;
-use std::path::Path;
 use std::time::Duration;
 
-use crate::bundle::source::{Produced, Reader, Status};
+use crate::bundle::source::{Produced, Status};
 use crate::procio::{ChildOutcome, run_child_with_env, self_executable_path};
-use crate::sys::unix::level_zero::metrics::{MetricGroup, SAMPLING_EVENT_BASED, SAMPLING_TIME_BASED};
-use crate::sys::unix::level_zero::{
+use crate::sys::level_zero::metrics::{MetricGroup, SAMPLING_EVENT_BASED, SAMPLING_TIME_BASED};
+use crate::sys::level_zero::{
     Context, Device, Driver, LOADER, LevelZero, ZE_INIT_FLAG_GPU_ONLY, ZE_RESULT_SUCCESS, ZeResult,
 };
 use crate::units::Bytes;
 
-use super::debugfs::{collected, skipped};
-use super::level_zero_info::{
+use super::info::{
     Emitter, Entry, InfoReport, LOADER_SECTION, describe_call, field, flag_names, format_body, format_log,
     parse_report, pci_address,
 };
-use super::liveness::{ChildEnd, child_end};
+use super::{ChildEnd, child_end, collected, skipped};
 
 /// The argument that makes the executable run the metrics child instead of a collection.
 pub const CHILD_ARG: &str = "--level-zero-metrics-child";
@@ -82,6 +80,9 @@ pub fn child_main(out: &mut dyn Write) -> i32 {
 /// Everything after the loader loaded.
 fn check_all(ze: &LevelZero, emit: &mut Emitter<'_>) {
     emit.line("loader\tok");
+    if let Some(file) = ze.file() {
+        emit.fact(LOADER_SECTION, "file", file);
+    }
     let result = ze.init(ZE_INIT_FLAG_GPU_ONLY);
     emit.call(LOADER_SECTION, "zeInit(ZE_INIT_FLAG_GPU_ONLY)", result);
     if result != ZE_RESULT_SUCCESS {
@@ -366,8 +367,8 @@ pub struct Access {
 }
 
 impl Access {
-    /// From each observation setting's path and value (None where it is absent) and whether the
-    /// collection runs as root.
+    /// On Linux: from each observation setting's path and value (None where it is absent) and
+    /// whether the collection runs as root.
     #[must_use]
     pub fn new(settings: &[(&str, Option<String>)], root: bool) -> Self {
         let found: Vec<String> = settings
@@ -379,6 +380,13 @@ impl Access {
         let restricted = !root && settings.iter().any(|(_, value)| value.as_deref() == Some("1"));
         let user = if root { "as root" } else { "not as root" };
         Self { line: format!("access: {shown}; collected {user}"), restricted }
+    }
+
+    /// On Windows, where no observation setting exists: whether the collection ran elevated.
+    #[must_use]
+    pub fn elevation(elevated: bool) -> Self {
+        let how = if elevated { "elevated" } else { "not elevated" };
+        Self { line: format!("access: collected {how}"), restricted: false }
     }
 }
 
@@ -427,30 +435,25 @@ pub fn check_with(rel_path: &str, argv: &[String], access: &Access, deadline: Du
     )
 }
 
-/// The `tools/level-zero-metrics.txt` source: reads the observation settings, then runs this
-/// executable as the metrics child.
+/// The `tools/level-zero-metrics.txt` source: runs this executable as the metrics child, with
+/// `access` (see [`Access::new`] and [`Access::elevation`]) at the top of the report.
 #[must_use]
-pub fn level_zero_metrics(reader: &dyn Reader, rel_path: &str) -> Vec<Produced> {
+pub fn level_zero_metrics(rel_path: &str, access: &Access) -> Vec<Produced> {
     let Some(executable) = self_executable_path() else {
         let mut out =
             skipped(rel_path, "cannot locate the xe-bug-report executable to run the metrics check");
         out.status = Status::Failed;
         return vec![out];
     };
-    let settings: Vec<(&str, Option<String>)> = PARANOID_SYSCTLS
-        .iter()
-        .map(|path| (*path, super::probes::read_value(reader, Path::new(path))))
-        .collect();
-    let access = Access::new(&settings, super::system::is_root());
     vec![check_with(
         rel_path,
         &[executable.to_string_lossy().into_owned(), CHILD_ARG.to_owned()],
-        &access,
+        access,
         CHILD_DEADLINE,
     )]
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-#[path = "level_zero_metrics_tests.rs"]
+#[path = "metrics_tests.rs"]
 mod tests;

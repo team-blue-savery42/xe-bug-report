@@ -7,7 +7,7 @@
 //! firmware versions, throttle reasons, memory health and temperatures. Nothing is submitted to the
 //! GPU and nothing is changed: only property and state queries are made.
 //!
-//! Like `--probe` ([`super::liveness`]) it runs in a child process, this executable started again
+//! Like `--probe` on Linux it runs in a child process, this executable started again
 //! with [`CHILD_ARG`], killed with its process group after [`CHILD_DEADLINE`]; a driver that hangs
 //! in initialisation costs only the child. The child runs with the loader's own logging switched
 //! on ([`LOADER_LOG_ENV`]); those lines say which driver libraries the loader found, loaded or
@@ -27,15 +27,14 @@ use std::time::Duration;
 
 use crate::bundle::source::{Produced, Status};
 use crate::procio::{ChildOutcome, run_child_with_env, self_executable_path};
-use crate::sys::unix::level_zero::{
+use crate::sys::level_zero::{
     Device, Driver, Firmware, FrequencyDomain, LOADER, LevelZero, MemoryModule, MemoryProperties, PciAddress,
     PciSpeed, SysmanDevice, TemperatureSensor, ZE_INIT_FLAG_GPU_ONLY, ZE_RESULT_MISSING_ENTRY_POINT,
     ZE_RESULT_SUCCESS, ZeResult,
 };
 use crate::units::Bytes;
 
-use super::debugfs::{collected, skipped};
-use super::liveness::{ChildEnd, child_end, describe_result};
+use super::{ChildEnd, child_end, collected, describe_result, skipped};
 
 /// The argument that makes the executable run the enumeration child instead of a collection.
 pub const CHILD_ARG: &str = "--level-zero-info-child";
@@ -362,6 +361,9 @@ pub fn child_main(out: &mut dyn Write) -> i32 {
 /// Everything after the loader loaded: `zeInit`, every driver and device, then Sysman.
 fn describe_all(ze: &LevelZero, emit: &mut Emitter<'_>) {
     emit.line("loader\tok");
+    if let Some(file) = ze.file() {
+        emit.fact(LOADER_SECTION, "file", file);
+    }
     let result = ze.init(ZE_INIT_FLAG_GPU_ONLY);
     emit.call(LOADER_SECTION, "zeInit(ZE_INIT_FLAG_GPU_ONLY)", result);
     if result != ZE_RESULT_SUCCESS {
@@ -819,5 +821,5 @@ pub fn level_zero_info(rel_path: &str) -> Vec<Produced> {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-#[path = "level_zero_info_tests.rs"]
+#[path = "info_tests.rs"]
 mod tests;

@@ -697,7 +697,8 @@ Notes on the Linux table:
   does) is recorded as `failed` with the signal; that is itself a finding.
 - `tools/level-zero.txt` is what Level Zero itself reports, for systems without `xpu-smi`. It
   submits no work and changes nothing: it loads `libze_loader.so.1` in a child process (killed after
-  15 seconds, in a guard group of its own) and records, per driver, the API version and the driver
+  15 seconds, in a guard group of its own) and records the file the loader was loaded from (`file:`
+  under `[loader]`), then per driver the API version and the driver
   version (`driverVersion`, and its compute runtime reading as `major.minor.build`, where the build
   is the last field of the release); per device, the name, ids, flags (integrated, sub-device, ECC,
   on-demand paging), core clock, `maxMemAllocSize`, EU topology, the IP version (architecture,
@@ -831,6 +832,8 @@ Notes on the Linux table:
 | default | - | `packages/umd-versions.txt` | versions of the user-mode graphics, compute and media driver libraries |
 | default | - | `packages/intel-software.txt` | installed Intel graphics software and its version |
 | default | - | `packages/intel-logs.txt` | Intel driver and software installer logs, listed but not copied |
+| default | - | `tools/level-zero.txt` | Level Zero drivers, devices, IP versions and Sysman state; the loader's driver search log |
+| default | - | `tools/level-zero-metrics.txt` | Level Zero metric groups, and whether a metric streamer and a query pool open; the runtime's metrics log |
 | default | - | `tools/vulkaninfo.txt` | Vulkan loader, drivers and devices |
 | default | - | `tools/sycl-ls.txt` | SYCL platforms and devices |
 | default | - | `tools/ocloc-version.txt` | compute runtime release of the offline compiler |
@@ -902,6 +905,12 @@ Notes on the Windows table:
 - `dumps/wer-kernel-reports.txt` keeps the report parameters (event type, bugcheck and live kernel
   event codes, module and driver) of the newest kernel reports and drops user-interface text, loaded
   module lists, application paths and the machine name; dumps are never copied.
+- `tools/level-zero.txt` and `tools/level-zero-metrics.txt` are the Linux views of the same names
+  (see the Linux notes), in a guard group of their own. The loader is `ze_loader.dll`, which the
+  graphics driver installs in System32; it is loaded from the application directory and System32
+  only, never from the current directory or PATH. The `file:` line under `[loader]` says which file
+  was loaded. The metrics check has no observation setting to report; its `access:` line says
+  whether the collection ran elevated.
 - The `health`, `raslog` and `crashlog` views, the coredumps, firmware crash logs, `drm-ras`
   counters and the `--probe` fill exist on Linux only. GPUs are found with one PowerShell query of
   the PnP devices.

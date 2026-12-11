@@ -95,6 +95,8 @@ fn covers_the_golden_paths_in_order() {
             "packages/umd-versions.txt",
             "packages/intel-software.txt",
             "packages/intel-logs.txt",
+            "tools/level-zero.txt",
+            "tools/level-zero-metrics.txt",
             "tools/vulkaninfo.txt",
             "tools/sycl-ls.txt",
             "tools/ocloc-version.txt",
@@ -146,13 +148,35 @@ fn every_row_is_described_and_unique() {
     for s in &sources {
         assert!(!s.why.is_empty(), "{}", s.rel_path);
         assert!(!s.rel_path.starts_with('/') && !s.rel_path.contains('\\'), "{}", s.rel_path);
-        let group = if OPTIONAL_TOOL_ROWS.contains(&s.rel_path.as_str()) { "usermode" } else { "host" };
+        let group = if OPTIONAL_TOOL_ROWS.contains(&s.rel_path.as_str()) {
+            "usermode"
+        } else if s.rel_path.starts_with("tools/level-zero") {
+            "level-zero"
+        } else {
+            "host"
+        };
         assert_eq!(s.group, group, "{}", s.rel_path);
     }
     let mut paths: Vec<_> = sources.iter().map(|s| s.rel_path.clone()).collect();
     paths.sort();
     paths.dedup();
     assert_eq!(paths.len(), sources.len());
+}
+
+#[test]
+fn the_level_zero_children_run_in_their_own_guard_group() {
+    let sources = rows(&SourceOptions::default());
+    for (rel, timeout) in [
+        ("tools/level-zero.txt", crate::sources::level_zero::info::SOURCE_TIMEOUT),
+        ("tools/level-zero-metrics.txt", crate::sources::level_zero::metrics::SOURCE_TIMEOUT),
+    ] {
+        let s = row(&sources, rel);
+        assert!(matches!(s.spec, Spec::Builtin(_)), "{rel}");
+        assert_eq!(
+            (s.group.as_str(), s.timeout, s.profile, s.gate),
+            ("level-zero", timeout, Profile::Default, Gate::None)
+        );
+    }
 }
 
 #[test]

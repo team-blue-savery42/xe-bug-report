@@ -3,8 +3,11 @@
 //! text, as the child printed it on a B70 workstation and an i915 laptop, and the child is a shell
 //! script.
 
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::path::Path;
+#[cfg(unix)]
 use std::time::Instant;
 
 use super::*;
@@ -186,6 +189,7 @@ fn a_device_without_groups_or_checks_says_so() {
     );
 }
 
+#[cfg(unix)]
 /// A child script that prints `output`, then the environment it got on stderr, and sleeps far
 /// past any deadline.
 fn hanging_child(dir: &Path, output: &str) -> Vec<String> {
@@ -200,6 +204,7 @@ fn hanging_child(dir: &Path, output: &str) -> Vec<String> {
     vec![script.to_string_lossy().into_owned()]
 }
 
+#[cfg(unix)]
 #[test]
 fn a_stuck_child_is_killed_and_gets_the_metrics_environment() {
     let dir = tempfile::tempdir().unwrap();

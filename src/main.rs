@@ -34,35 +34,42 @@ const ERROR_PREFIX: &str = "xe-bug-report: ";
 const ENUMERATION_LIMIT: Duration = Duration::from_secs(5);
 
 fn main() {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     if let Some(arg) = std::env::args_os().nth(1) {
-        use xe_bug_report::sources::linux::{level_zero_info, level_zero_metrics, liveness};
-        if arg == liveness::CHILD_ARG {
-            level_zero_child(liveness::child_main, || !liveness::work_pending());
+        use xe_bug_report::sources::level_zero::{info, metrics};
+        #[cfg(target_os = "linux")]
+        {
+            use xe_bug_report::sources::linux::liveness;
+            if arg == liveness::CHILD_ARG {
+                level_zero_child(liveness::child_main, || !liveness::work_pending());
+            }
         }
-        if arg == level_zero_info::CHILD_ARG {
-            level_zero_child(level_zero_info::child_main, || false);
+        if arg == info::CHILD_ARG {
+            level_zero_child(info::child_main, || false);
         }
-        if arg == level_zero_metrics::CHILD_ARG {
-            level_zero_child(level_zero_metrics::child_main, || false);
+        if arg == metrics::CHILD_ARG {
+            level_zero_child(metrics::child_main, || false);
         }
     }
     std::process::exit(real_main());
 }
 
-/// A Level Zero child (the `--probe` fill of `sources::linux::liveness`, the enumeration of
-/// `sources::linux::level_zero_info`, the metrics check of `sources::linux::level_zero_metrics`): writes its report to stdout, then ends through the normal
-/// process exit when `exit_cleanly` says the driver has nothing left on the GPU (its exit handlers
-/// then stop the runtime's engine batches), else with `_exit`, so a driver whose exit handlers hang
-/// on a wedged GPU cannot keep it alive. The enumeration and the metrics check submit no work and
-/// keep `_exit`.
-#[cfg(target_os = "linux")]
+/// A Level Zero child (the Linux `--probe` fill of `sources::linux::liveness`, the enumeration of
+/// `sources::level_zero::info`, the metrics check of `sources::level_zero::metrics`): writes its
+/// report to stdout, then ends through the normal process exit when `exit_cleanly` says the driver
+/// has nothing left on the GPU (its exit handlers then stop the runtime's engine batches), else
+/// at once (`_exit`, `TerminateProcess`), so a driver whose exit handlers hang on a wedged GPU
+/// cannot keep it alive. The enumeration and the metrics check submit no work and end at once.
+#[cfg(any(target_os = "linux", windows))]
 fn level_zero_child(child_main: fn(&mut dyn Write) -> i32, exit_cleanly: fn() -> bool) -> ! {
     let code = child_main(&mut std::io::stdout().lock());
     if exit_cleanly() {
         std::process::exit(code)
     }
-    xe_bug_report::sys::unix::exit_immediately(code)
+    #[cfg(unix)]
+    xe_bug_report::sys::unix::exit_immediately(code);
+    #[cfg(windows)]
+    xe_bug_report::sys::windows::exit_immediately(code)
 }
 
 /// Writes `text` to stdout; a closed pipe is not an error worth a panic.

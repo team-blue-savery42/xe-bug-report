@@ -144,6 +144,18 @@ impl Drop for CtrlCGuard {
     }
 }
 
+/// Ends the process at once with `code`: `TerminateProcess` on itself, which runs no DLL detach
+/// handlers. For the Level Zero children, whose loaded driver may hang in its own exit handlers on a
+/// wedged GPU after the result is written.
+pub fn exit_immediately(code: i32) -> ! {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    // SAFETY: the pseudo handle of the current process needs no closing; TerminateProcess on it does
+    // not return when it succeeds. The exit code is the bit pattern of `code`.
+    unsafe { TerminateProcess(GetCurrentProcess(), code.cast_unsigned()) };
+    // Only reached if terminating failed.
+    std::process::abort()
+}
+
 /// Whether the process token is elevated (`TokenElevation`).
 pub fn is_elevated() -> bool {
     let mut token: HANDLE = std::ptr::null_mut();

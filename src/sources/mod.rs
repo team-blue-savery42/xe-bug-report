@@ -7,6 +7,8 @@
 
 pub mod attach;
 pub mod debug_keys;
+#[cfg(any(target_os = "linux", windows))]
+pub mod level_zero;
 #[cfg(target_os = "linux")]
 pub mod linux;
 pub mod ocloc;

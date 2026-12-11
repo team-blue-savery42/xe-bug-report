@@ -56,6 +56,32 @@ fn tool(rel_path: &str, argv: &[&str], why: &'static str) -> Source {
     command(rel_path, argv, Profile::Default, TOOL_TIMEOUT, why).group(TOOL_GROUP)
 }
 
+/// The Level Zero rows, as on Linux: the enumeration of drivers, devices and Sysman state, and the
+/// metrics check, each in a child process of this executable, in the Level Zero guard group.
+fn level_zero_rows() -> [Source; 2] {
+    use crate::sources::level_zero::{GROUP, info, metrics};
+    const INFO: &str = "tools/level-zero.txt";
+    const METRICS: &str = "tools/level-zero-metrics.txt";
+    [
+        Source::builtin(
+            INFO,
+            Box::new(|_reader| info::level_zero_info(INFO)),
+            Profile::Default,
+            "Level Zero drivers, devices, IP versions and Sysman state; the loader's driver search log",
+        )
+        .timeout(info::SOURCE_TIMEOUT)
+        .group(GROUP),
+        Source::builtin(
+            METRICS,
+            Box::new(|_reader| metrics::level_zero_metrics(METRICS, &metrics::Access::elevation(elevated()))),
+            Profile::Default,
+            "Level Zero metric groups, and whether a metric streamer and a query pool open; the runtime's metrics log",
+        )
+        .timeout(metrics::SOURCE_TIMEOUT)
+        .group(GROUP),
+    ]
+}
+
 /// `tools/ocloc-version.txt`: `ocloc --version` and `ocloc query`, in the tool guard group. The
 /// oneAPI ocloc on Windows may reject `--version`; the queries answer either way.
 fn ocloc_row() -> Source {
@@ -472,6 +498,7 @@ DeviceName,DriverVersion,DriverDate,InfName,DeviceID,Manufacturer,IsSigned,Signe
         Profile::Default,
         "Intel driver and software installer logs, listed but not copied",
     ));
+    sources.extend(level_zero_rows());
     if tools.vulkaninfo {
         sources.push(tool(
             "tools/vulkaninfo.txt",
