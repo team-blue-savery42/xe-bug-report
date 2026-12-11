@@ -16,6 +16,7 @@ pub mod identity;
 pub mod igsc;
 pub mod kmsg;
 pub mod level_zero_info;
+pub mod level_zero_metrics;
 pub mod liveness;
 pub mod origin;
 pub mod packages;
@@ -336,6 +337,8 @@ fn system_sources(tools: &Tools) -> Vec<Source> {
             "libvk",
             "libsycl",
             "libur_",
+            "libigdmd",
+            "libigdml",
         ]),
     );
     out.push(
@@ -910,6 +913,18 @@ fn tool_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
         .gate(Gate::DeviceAccess)
         .available(system::any_render_node_accessible)
         .timeout(level_zero_info::SOURCE_TIMEOUT)
+        .group(LEVEL_ZERO_GROUP),
+    );
+    out.push(
+        builtin(
+            "tools/level-zero-metrics.txt",
+            |reader| level_zero_metrics::level_zero_metrics(reader, "tools/level-zero-metrics.txt"),
+            Profile::Default,
+            "Level Zero metric groups, and whether a metric streamer and a query pool open; the runtime's metrics log.",
+        )
+        .gate(Gate::DeviceAccess)
+        .available(system::any_render_node_accessible)
+        .timeout(level_zero_metrics::SOURCE_TIMEOUT)
         .group(LEVEL_ZERO_GROUP),
     );
     if tools.vulkaninfo {

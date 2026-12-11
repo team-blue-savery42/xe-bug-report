@@ -54,7 +54,7 @@ pub const LOADER_LOG_ENV: &[(&str, &str)] = &[
     ("ZE_ENABLE_LOADER_DEBUG_TRACE", "1"),
 ];
 /// The section of the loader's own facts and calls.
-const LOADER_SECTION: &str = "loader";
+pub(super) const LOADER_SECTION: &str = "loader";
 /// The section of `zesInit` and the Sysman driver list.
 const SYSMAN_SECTION: &str = "sysman";
 
@@ -232,31 +232,31 @@ fn on_subdevice(subdevice: Option<u32>) -> String {
 // ---- the child ----------------------------------------------------------------------------------
 
 /// A text field of a protocol line: tabs and line breaks become blanks.
-fn field(text: &str) -> String {
+pub(super) fn field(text: &str) -> String {
     text.replace(['\t', '\n', '\r'], " ")
 }
 
 /// Writes protocol lines, each flushed at once so a kill loses nothing written before.
-struct Emitter<'a> {
-    out: &'a mut dyn Write,
+pub(super) struct Emitter<'a> {
+    pub(super) out: &'a mut dyn Write,
 }
 
 impl Emitter<'_> {
-    fn line(&mut self, line: &str) {
+    pub(super) fn line(&mut self, line: &str) {
         let _ = writeln!(self.out, "{line}");
         let _ = self.out.flush();
     }
 
-    fn fact(&mut self, section: &str, key: &str, value: &str) {
+    pub(super) fn fact(&mut self, section: &str, key: &str, value: &str) {
         self.line(&format!("fact\t{}\t{}\t{}", field(section), field(key), field(value)));
     }
 
-    fn call(&mut self, section: &str, function: &str, code: ZeResult) {
+    pub(super) fn call(&mut self, section: &str, function: &str, code: ZeResult) {
         self.line(&format!("call\t{}\t{}\t{code}", field(section), field(function)));
     }
 
     /// The fact `key` from `result`, or a call line for `function` when it failed.
-    fn fact_or_call<T>(
+    pub(super) fn fact_or_call<T>(
         &mut self,
         section: &str,
         key: &str,
@@ -639,7 +639,7 @@ impl InfoReport {
     }
 
     /// The code of `function` in `section`, when the child reported it.
-    fn call(&self, section: &str, function: &str) -> Option<ZeResult> {
+    pub(super) fn call(&self, section: &str, function: &str) -> Option<ZeResult> {
         self.sections.iter().find(|(name, _)| name == section).and_then(|(_, entries)| {
             entries.iter().find_map(|entry| match entry {
                 Entry::Call(f, code) if f == function => Some(*code),
@@ -717,6 +717,13 @@ pub fn format_report(report: &InfoReport, end: &ChildEnd, deadline: Duration, tr
         deadline.as_secs(),
         summary(report, end, deadline)
     );
+    format_body(&mut text, report, end, deadline);
+    format_log(&mut text, report, "loader log", LOADER_LOG_ENV, truncated.then_some(OUTPUT_MAX));
+    text
+}
+
+/// The loader line, every section with its facts and calls, and how the child ended.
+pub(super) fn format_body(text: &mut String, report: &InfoReport, end: &ChildEnd, deadline: Duration) {
     let _ = writeln!(
         text,
         "\n[{LOADER_SECTION}]\n  {}",
@@ -747,8 +754,19 @@ pub fn format_report(report: &InfoReport, end: &ChildEnd, deadline: Duration, tr
             let _ = writeln!(text, "\nThe child ended before finishing: {reason}.");
         }
     }
-    text.push_str("\n[loader log] (with");
-    for (name, value) in LOADER_LOG_ENV {
+}
+
+/// The `[<title>] (with <env>)` section of the lines the child printed outside the protocol, and a
+/// note when the output was cut at `cut_at`.
+pub(super) fn format_log(
+    text: &mut String,
+    report: &InfoReport,
+    title: &str,
+    env: &[(&str, &str)],
+    cut_at: Option<Bytes>,
+) {
+    let _ = write!(text, "\n[{title}] (with");
+    for (name, value) in env {
         let _ = write!(text, " {name}={value}");
     }
     text.push_str(")\n");
@@ -758,10 +776,9 @@ pub fn format_report(report: &InfoReport, end: &ChildEnd, deadline: Duration, tr
     for line in &report.log {
         let _ = writeln!(text, "  {line}");
     }
-    if truncated {
-        let _ = writeln!(text, "  (output cut at {})", OUTPUT_MAX.human());
+    if let Some(limit) = cut_at {
+        let _ = writeln!(text, "  (output cut at {})", limit.human());
     }
-    text
 }
 
 /// Runs `argv` as the enumeration child with `deadline` and the loader log switched on, and turns

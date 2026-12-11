@@ -408,7 +408,12 @@ const OBSERVATION_ACCESS: Layer = Layer {
     name: "Access to the observation interface (observation_paranoid, perf_stream_paranoid)",
     projects: &[XE, I915, DISTRIBUTION],
     checks: linux_only(&["sysctl dev.xe.observation_paranoid dev.i915.perf_stream_paranoid", "id"]),
-    entries: linux_only(&["system/security.txt", "system/id.txt", "system/dev-dri.txt"]),
+    entries: linux_only(&[
+        "tools/level-zero-metrics.txt",
+        "system/security.txt",
+        "system/id.txt",
+        "system/dev-dri.txt",
+    ]),
 };
 
 const MDAPI: Layer = Layer {
@@ -421,7 +426,15 @@ const MDAPI: Layer = Layer {
              ForEach-Object VersionInfo",
         ],
     },
-    entries: PerPlatform { linux: &[PACKAGE_LISTS], windows: &["packages/umd-versions.txt"] },
+    entries: PerPlatform {
+        linux: &[
+            "tools/level-zero-metrics.txt",
+            "system/gpu-runtime.txt",
+            "system/ldconfig.txt",
+            PACKAGE_LISTS,
+        ],
+        windows: &["packages/umd-versions.txt"],
+    },
 };
 
 const METRICS_LIB: Layer = Layer {
@@ -434,14 +447,20 @@ const METRICS_LIB: Layer = Layer {
              ForEach-Object VersionInfo",
         ],
     },
-    entries: PerPlatform { linux: &[PACKAGE_LISTS], windows: &["packages/umd-versions.txt"] },
+    entries: PerPlatform {
+        linux: &["system/gpu-runtime.txt", "system/ldconfig.txt", PACKAGE_LISTS],
+        windows: &["packages/umd-versions.txt"],
+    },
 };
 
 const L0_METRICS: Layer = Layer {
     name: "Level Zero metrics (zet) in the compute runtime",
     projects: &[COMPUTE_RUNTIME],
     checks: both(&["unitrace --metric-list"]),
-    entries: both(&["system/env.txt"]),
+    entries: PerPlatform {
+        linux: &["tools/level-zero-metrics.txt", "system/env.txt"],
+        windows: &["system/env.txt"],
+    },
 };
 
 const VA_API: Layer = Layer {
@@ -793,11 +812,8 @@ pub const USE_CASES: &[UseCase] = &[
         name: "GPU metrics",
         layers: &[OBSERVATION_ACCESS, MDAPI, METRICS_LIB, L0_METRICS],
         unchecked: PerPlatform {
-            linux: &[
-                "the metric groups (no metric streamer or query is opened)",
-                "the Metrics Discovery and Metrics Library files a process would load",
-            ],
-            windows: &["the metric groups (no metric streamer or query is opened)"],
+            linux: NOTHING,
+            windows: &["the metric groups (no metric streamer or query pool is opened)"],
         },
     },
     UseCase {

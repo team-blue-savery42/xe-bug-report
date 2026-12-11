@@ -24,7 +24,8 @@ use super::debugfs::collected;
 /// the Level Zero driver, loader and validation layer, the memory manager and the OpenCL loader.
 /// The legacy runtime (`_legacy1`, older GPU generations), the NPU driver the same loader finds,
 /// the tracing layer and the SYCL and Unified Runtime libraries are listed too: each changes which
-/// driver a process ends up on.
+/// driver a process ends up on. So are Metrics Discovery (`libigdmd`) and the Metrics Library
+/// (`libigdml`), which the runtime loads for GPU metrics.
 pub const RUNTIME_LIBRARIES: &[&str] = &[
     "libigc.so",
     "libigdfcl.so",
@@ -44,6 +45,8 @@ pub const RUNTIME_LIBRARIES: &[&str] = &[
     "libur_loader.so",
     "libur_adapter_level_zero",
     "libpti",
+    "libigdmd.so",
+    "libigdml",
 ];
 
 /// Largest ICD file read.
