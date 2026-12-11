@@ -15,8 +15,6 @@ pub mod gpus;
 pub mod identity;
 pub mod igsc;
 pub mod kmsg;
-pub mod level_zero_info;
-pub mod level_zero_metrics;
 pub mod liveness;
 pub mod origin;
 pub mod packages;
@@ -43,7 +41,7 @@ use std::time::Duration;
 
 use crate::bundle::source::{Gate, Profile, Reader, Source, SourceOptions};
 use crate::procio::find_in_path;
-use crate::sources::{Tools, device_group};
+use crate::sources::{Tools, device_group, level_zero};
 use crate::units::Bytes;
 
 use self::kmsg::{Boot, kernel_log};
@@ -64,9 +62,6 @@ const CLIENTS_GROUP: &str = "drm-clients";
 const IGSC_GROUP: &str = "igsc";
 /// The guard group of the Level Zero liveness probe.
 const PROBE_GROUP: &str = "probe";
-/// The guard group of the Level Zero enumeration: a driver that hangs in initialisation must not
-/// skip the other user-mode tools, nor they it.
-const LEVEL_ZERO_GROUP: &str = "level-zero";
 /// Time a `--pid` source gets: up to a few hundred small reads of the process's `/proc` files.
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
 /// The root of sysfs.
@@ -851,6 +846,15 @@ fn pci_sources(options: &SourceOptions) -> Vec<Source> {
 }
 
 /// A user-mode tool that opens the render node: it needs access to it, runs in its own guard
+/// The observation settings and whether the collection runs as root, for the metrics check.
+fn metrics_access(reader: &dyn Reader) -> level_zero::metrics::Access {
+    let settings: Vec<(&str, Option<String>)> = level_zero::metrics::PARANOID_SYSCTLS
+        .iter()
+        .map(|path| (*path, probes::read_value(reader, Path::new(path))))
+        .collect();
+    level_zero::metrics::Access::new(&settings, system::is_root())
+}
+
 /// group and has the tool time limit. A tool that crashes is recorded as failed with its signal.
 fn tool_source(rel_path: &str, argv: &[&str], profile: Profile, why: &'static str) -> Source {
     Source::command(rel_path, argv, profile, why)
@@ -906,26 +910,26 @@ fn tool_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
     out.push(
         builtin(
             "tools/level-zero.txt",
-            |_| level_zero_info::level_zero_info("tools/level-zero.txt"),
+            |_| level_zero::info::level_zero_info("tools/level-zero.txt"),
             Profile::Default,
             "Level Zero drivers, devices, IP versions and Sysman state; the loader's driver search log.",
         )
         .gate(Gate::DeviceAccess)
         .available(system::any_render_node_accessible)
-        .timeout(level_zero_info::SOURCE_TIMEOUT)
-        .group(LEVEL_ZERO_GROUP),
+        .timeout(level_zero::info::SOURCE_TIMEOUT)
+        .group(level_zero::GROUP),
     );
     out.push(
         builtin(
             "tools/level-zero-metrics.txt",
-            |reader| level_zero_metrics::level_zero_metrics(reader, "tools/level-zero-metrics.txt"),
+            |reader| level_zero::metrics::level_zero_metrics("tools/level-zero-metrics.txt", &metrics_access(reader)),
             Profile::Default,
             "Level Zero metric groups, and whether a metric streamer and a query pool open; the runtime's metrics log.",
         )
         .gate(Gate::DeviceAccess)
         .available(system::any_render_node_accessible)
-        .timeout(level_zero_metrics::SOURCE_TIMEOUT)
-        .group(LEVEL_ZERO_GROUP),
+        .timeout(level_zero::metrics::SOURCE_TIMEOUT)
+        .group(level_zero::GROUP),
     );
     if tools.vulkaninfo {
         out.push(tool_source(

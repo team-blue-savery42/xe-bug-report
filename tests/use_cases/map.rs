@@ -317,6 +317,7 @@ const NEO: Layer = Layer {
             "devices/probe.txt",
         ],
         windows: &[
+            "tools/level-zero.txt",
             "packages/umd-versions.txt",
             "tools/ocloc-version.txt",
             "devices/intel-igfx-registry-machine.txt",
@@ -369,7 +370,12 @@ const L0_LOADER: Layer = Layer {
     },
     entries: PerPlatform {
         linux: &["tools/level-zero.txt", "system/ldconfig.txt", "xpu-smi/version.txt"],
-        windows: &["devices/khronos-icd.txt", "packages/umd-versions.txt", "xpu-smi/version.txt"],
+        windows: &[
+            "tools/level-zero.txt",
+            "devices/khronos-icd.txt",
+            "packages/umd-versions.txt",
+            "xpu-smi/version.txt",
+        ],
     },
 };
 
@@ -433,7 +439,7 @@ const MDAPI: Layer = Layer {
             "system/ldconfig.txt",
             PACKAGE_LISTS,
         ],
-        windows: &["packages/umd-versions.txt"],
+        windows: &["tools/level-zero-metrics.txt", "packages/umd-versions.txt"],
     },
 };
 
@@ -459,7 +465,7 @@ const L0_METRICS: Layer = Layer {
     checks: both(&["unitrace --metric-list"]),
     entries: PerPlatform {
         linux: &["tools/level-zero-metrics.txt", "system/env.txt"],
-        windows: &["system/env.txt"],
+        windows: &["tools/level-zero-metrics.txt", "system/env.txt"],
     },
 };
 
@@ -588,8 +594,8 @@ const XPU_SMI: Layer = Layer {
 const SYSMAN: Layer = Layer {
     name: "Level Zero Sysman in the compute runtime",
     projects: &[COMPUTE_RUNTIME],
-    checks: linux_only(&["xpu-smi discovery -d <bdf>"]),
-    entries: linux_only(&["tools/level-zero.txt"]),
+    checks: both(&["xpu-smi discovery -d <bdf>"]),
+    entries: both(&["tools/level-zero.txt"]),
 };
 
 const KERNEL_TELEMETRY: Layer = Layer {
@@ -797,11 +803,7 @@ pub const USE_CASES: &[UseCase] = &[
         layers: &[PLATFORM_LINK, GPU_FIRMWARE, KERNEL_DRIVER, DRIVER_PACKAGE, DEVICE_ACCESS],
         unchecked: both(NOTHING),
     },
-    UseCase {
-        name: "Level Zero compute",
-        layers: &[NEO, COMPILER, L0_LOADER],
-        unchecked: PerPlatform { linux: NOTHING, windows: &["the Level Zero drivers and devices"] },
-    },
+    UseCase { name: "Level Zero compute", layers: &[NEO, COMPILER, L0_LOADER], unchecked: both(NOTHING) },
     UseCase {
         name: "OpenCL",
         layers: &[NEO_OPENCL, COMPILER, OPENCL_LOADER],
@@ -811,10 +813,7 @@ pub const USE_CASES: &[UseCase] = &[
     UseCase {
         name: "GPU metrics",
         layers: &[OBSERVATION_ACCESS, MDAPI, METRICS_LIB, L0_METRICS],
-        unchecked: PerPlatform {
-            linux: NOTHING,
-            windows: &["the metric groups (no metric streamer or query pool is opened)"],
-        },
+        unchecked: both(NOTHING),
     },
     UseCase {
         name: "Media",
@@ -826,7 +825,7 @@ pub const USE_CASES: &[UseCase] = &[
     UseCase {
         name: "Telemetry and management",
         layers: &[XPU_SMI, SYSMAN, KERNEL_TELEMETRY, GPU_TOP, PERF_COUNTERS],
-        unchecked: PerPlatform { linux: NOTHING, windows: &["Level Zero Sysman"] },
+        unchecked: both(NOTHING),
     },
     UseCase {
         name: "Errors and crashes",

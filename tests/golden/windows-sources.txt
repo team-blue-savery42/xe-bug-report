@@ -40,6 +40,8 @@ packages/driverquery.csv
 packages/umd-versions.txt
 packages/intel-software.txt
 packages/intel-logs.txt
+tools/level-zero.txt
+tools/level-zero-metrics.txt
 tools/vulkaninfo.txt
 tools/sycl-ls.txt
 tools/ocloc-version.txt

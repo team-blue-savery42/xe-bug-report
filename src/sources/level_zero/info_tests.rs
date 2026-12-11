@@ -2,8 +2,11 @@
 //! Unit tests for `src/sources/linux/level_zero_info.rs`. No GPU: the protocol is given as text,
 //! and the child is a shell script.
 
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::path::Path;
+#[cfg(unix)]
 use std::time::Instant;
 
 use super::*;
@@ -59,9 +62,9 @@ fn the_report_groups_facts_by_section() {
     let text = report_text(B70, &ChildOutcome::Exited(0));
     assert_eq!(result_line(&text), "1 devices on 1 drivers; Sysman: ZE_RESULT_SUCCESS, 1 devices");
     assert!(
-        text.contains(
-            "[loader]\n  libze_loader.so.1 loaded\n  zeInit(ZE_INIT_FLAG_GPU_ONLY): ZE_RESULT_SUCCESS\n  drivers: 1\n"
-        ),
+        text.contains(&format!(
+            "[loader]\n  {LOADER} loaded\n  zeInit(ZE_INIT_FLAG_GPU_ONLY): ZE_RESULT_SUCCESS\n  drivers: 1\n"
+        )),
         "{text}"
     );
     assert!(text.contains("\n[device 0.0]\n  name: Intel(R) Arc(TM) Pro B70 Graphics\n"), "{text}");
@@ -80,7 +83,7 @@ fn failures_before_the_devices_are_the_result() {
     let text = report_text(missing, &ChildOutcome::Exited(0));
     assert_eq!(
         result_line(&text),
-        "loader not found: libze_loader.so.1: libze_loader.so.1: cannot open shared object file"
+        format!("loader not found: {LOADER}: libze_loader.so.1: cannot open shared object file")
     );
     assert!(text.contains("[loader log] (") && text.contains("  (none)\n"), "{text}");
     let init = "loader\tok\ncall\tloader\tzeInit(ZE_INIT_FLAG_GPU_ONLY)\t2013265921\nend\n";
@@ -102,6 +105,12 @@ fn a_child_that_stops_early_says_where() {
     assert_eq!(result_line(&text), "killed at the 15 s deadline in device 0.0");
     assert!(text.contains("The child did not finish within 15 s and was killed."), "{text}");
     assert!(text.contains("  name: X\n"), "{text}");
+    assert_eq!(
+        result_line(&report_text(partial, &ChildOutcome::Exited(3))),
+        "the child ended in device 0.0: exit code 3"
+    );
+    // A crash is named the way the platform reports it (a signal through the shell's 128 + n).
+    #[cfg(unix)]
     assert_eq!(
         result_line(&report_text(partial, &ChildOutcome::Exited(139))),
         "the child ended in device 0.0: killed by signal 11 (SIGSEGV)"
@@ -133,6 +142,7 @@ fn values_are_decoded() {
     assert_eq!(describe_call(ZE_RESULT_MISSING_ENTRY_POINT), "not exported by this loader");
 }
 
+#[cfg(unix)]
 /// A child script that prints `output` and then sleeps far past any deadline.
 fn hanging_child(dir: &Path, output: &str) -> Vec<String> {
     let script = dir.join("info-child");
@@ -146,6 +156,7 @@ fn hanging_child(dir: &Path, output: &str) -> Vec<String> {
     vec![script.to_string_lossy().into_owned()]
 }
 
+#[cfg(unix)]
 #[test]
 fn a_stuck_child_is_killed_and_its_loader_log_kept() {
     let dir = tempfile::tempdir().unwrap();
