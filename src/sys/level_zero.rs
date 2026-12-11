@@ -14,6 +14,8 @@
 
 use std::ffi::{CStr, c_char, c_void};
 
+use super::dynlib;
+
 pub mod metrics;
 
 /// `ze_result_t`.
@@ -166,104 +168,6 @@ pub struct LevelZero {
     file: Option<String>,
 }
 
-/// Opening the loader and resolving its symbols: `dlopen` on Linux, `LoadLibraryExW` on Windows.
-mod library {
-    use std::ffi::{CStr, c_void};
-
-    /// Opens the loader; the error is the system's text.
-    #[cfg(unix)]
-    pub fn open() -> Result<*mut c_void, String> {
-        let name = c"libze_loader.so.1";
-        debug_assert_eq!(name.to_bytes(), super::LOADER.as_bytes());
-        // SAFETY: `name` is NUL-terminated; dlopen runs the library's initialisers, which is what
-        // loading the Level Zero loader means.
-        let library = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
-        if library.is_null() { Err(last_error()) } else { Ok(library) }
-    }
-
-    /// Opens the loader from the application directory, System32 and the directories added for
-    /// the process (`LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`), never from the current directory or PATH;
-    /// the error is the system's text.
-    #[cfg(windows)]
-    pub fn open() -> Result<*mut c_void, String> {
-        use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LoadLibraryExW};
-        let name: Vec<u16> = super::LOADER.encode_utf16().chain(std::iter::once(0)).collect();
-        // SAFETY: `name` is NUL-terminated UTF-16 and no file handle is passed. Loading runs the
-        // library's initialisers, which is what loading the Level Zero loader means.
-        let library =
-            unsafe { LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) };
-        if library.is_null() { Err(std::io::Error::last_os_error().to_string()) } else { Ok(library) }
-    }
-
-    /// The text of the last `dlopen`/`dlsym` error.
-    #[cfg(unix)]
-    fn last_error() -> String {
-        // SAFETY: dlerror returns NULL or a pointer to a NUL-terminated string that stays valid
-        // until the next dl* call on this thread; it is copied before any such call.
-        let text = unsafe { libc::dlerror() };
-        if text.is_null() {
-            return "unknown error".to_owned();
-        }
-        // SAFETY: `text` is non-null and NUL-terminated (see above).
-        unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned()
-    }
-
-    /// The address of `name` in `library`, or the error text.
-    ///
-    /// # Safety
-    /// `library` must be a live handle from [`open`].
-    pub unsafe fn address(library: *mut c_void, name: &CStr) -> Result<*mut c_void, String> {
-        #[cfg(unix)]
-        // SAFETY: `library` is live (caller) and `name` is NUL-terminated.
-        let address = unsafe { libc::dlsym(library, name.as_ptr()) };
-        #[cfg(windows)]
-        // SAFETY: `library` is live (caller) and `name` is NUL-terminated ANSI text.
-        let address = unsafe {
-            windows_sys::Win32::System::LibraryLoader::GetProcAddress(library, name.as_ptr().cast())
-        }
-        .map_or(std::ptr::null_mut(), |f| f as *mut c_void);
-        if !address.is_null() {
-            return Ok(address);
-        }
-        #[cfg(unix)]
-        let error = last_error();
-        #[cfg(windows)]
-        let error = std::io::Error::last_os_error().to_string();
-        Err(format!("{}: {error}", name.to_string_lossy()))
-    }
-
-    /// The file the library holding `address` was loaded from, when the system says.
-    ///
-    /// # Safety
-    /// `address` must lie in a library that stays loaded.
-    #[cfg(unix)]
-    pub unsafe fn file(_library: *mut c_void, address: *mut c_void) -> Option<String> {
-        // SAFETY: Dl_info is plain data for which all-zero bytes is valid.
-        let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
-        // SAFETY: `info` is writable; dladdr only looks the address up.
-        if unsafe { libc::dladdr(address, &raw mut info) } == 0 || info.dli_fname.is_null() {
-            return None;
-        }
-        // SAFETY: dli_fname is a NUL-terminated string the dynamic loader keeps while the library
-        // stays loaded, which it does for the life of the process.
-        Some(unsafe { CStr::from_ptr(info.dli_fname) }.to_string_lossy().into_owned())
-    }
-
-    /// The file the library was loaded from, when the system says.
-    ///
-    /// # Safety
-    /// `library` must be a live handle from [`open`].
-    #[cfg(windows)]
-    pub unsafe fn file(library: *mut c_void, _address: *mut c_void) -> Option<String> {
-        use windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW;
-        let mut buffer = vec![0u16; 32_768];
-        let size = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
-        // SAFETY: `library` is live (caller) and `buffer` holds `size` writable UTF-16 units.
-        let written = unsafe { GetModuleFileNameW(library, buffer.as_mut_ptr(), size) } as usize;
-        (written > 0 && written < buffer.len()).then(|| String::from_utf16_lossy(&buffer[..written]))
-    }
-}
-
 /// Resolves `name` in `library` as a function of type `F`.
 ///
 /// # Safety
@@ -271,7 +175,7 @@ mod library {
 /// symbol's real signature.
 unsafe fn symbol<F: Copy>(library: *mut c_void, name: &CStr) -> Result<F, String> {
     // SAFETY: forwarded from the caller.
-    let address = unsafe { library::address(library, name) }?;
+    let address = unsafe { dynlib::address(library, name) }?;
     // SAFETY: a function pointer has the size of a data pointer on the platforms served, and the
     // caller guarantees `F` is the symbol's signature.
     Ok(unsafe { std::mem::transmute_copy::<*mut c_void, F>(&address) })
@@ -315,7 +219,7 @@ impl LevelZero {
     /// Loads the loader and resolves every entry point; the error is the system's text for the
     /// load or the first missing symbol.
     pub fn load() -> Result<Self, String> {
-        let library = library::open()?;
+        let library = dynlib::open(LOADER)?;
         // SAFETY: `library` is the live handle opened above, and each function type is the
         // signature `ze_api.h` declares for that symbol.
         let functions = unsafe {
@@ -341,7 +245,7 @@ impl LevelZero {
         // SAFETY: as above, for the `zet_api.h` entry points.
         let metrics = unsafe { metrics::MetricFunctions::resolve(library) };
         // SAFETY: `library` is live and `zeInit` lies in it.
-        let file = unsafe { library::file(library, functions.init as *mut c_void) };
+        let file = unsafe { dynlib::file(library, functions.init as *mut c_void) };
         Ok(Self { functions, queries, metrics, file })
     }
 
