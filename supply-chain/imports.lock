@@ -9,15 +9,15 @@ user-login = "epage"
 user-name = "Ed Page"
 
 [[publisher.anyhow]]
-version = "1.0.104"
-when = "2026-07-18"
+version = "1.0.105"
+when = "2026-11-23"
 user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
 
 [[publisher.clap_builder]]
-version = "4.6.7"
-when = "2026-09-14"
+version = "4.6.10"
+when = "2026-11-24"
 user-id = 6743
 user-login = "epage"
 user-name = "Ed Page"
@@ -72,22 +72,22 @@ user-login = "sunfishcode"
 user-name = "Dan Gohman"
 
 [[publisher.serde]]
-version = "1.0.229"
-when = "2026-07-18"
+version = "1.0.230"
+when = "2026-12-08"
 user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
 
 [[publisher.serde_core]]
-version = "1.0.229"
-when = "2026-07-18"
+version = "1.0.230"
+when = "2026-12-08"
 user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
 
 [[publisher.serde_derive]]
-version = "1.0.229"
-when = "2026-07-18"
+version = "1.0.230"
+when = "2026-12-08"
 user-id = 3618
 user-login = "dtolnay"
 user-name = "David Tolnay"
