@@ -26,6 +26,7 @@ pub mod probes;
 pub mod process;
 pub mod runtime;
 pub mod selinux;
+pub mod session;
 pub mod state;
 pub mod system;
 pub mod text;
@@ -56,7 +57,7 @@ const TOOL_TIMEOUT: Duration = Duration::from_secs(20);
 const TOOL_GROUP: &str = "usermode";
 /// The guard group of the sources that read files in the user's home and working directories.
 const USER_FILES_GROUP: &str = "user-files";
-/// The guard group of the scan for processes that hold the GPU open.
+/// The guard group of the scan for processes that hold the GPU open and of the DRM master lookup.
 const CLIENTS_GROUP: &str = "drm-clients";
 /// The guard group of the GPU firmware tool, which talks to the GPU's management engine.
 const IGSC_GROUP: &str = "igsc";
@@ -713,7 +714,8 @@ fn device_sources(options: &SourceOptions) -> Vec<Source> {
 /// recorded: the management engine attributes of the GPU, the backlight of a panel on the GPU and
 /// the usage statistics of the processes that hold it open can each resume a runtime-suspended
 /// device.
-fn late_host_sources(tools: &Tools) -> Vec<Source> {
+fn late_host_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
+    let devices = options.devices.clone();
     let mut out = vec![
         builtin(
             "system/platform-devices.txt",
@@ -734,6 +736,21 @@ fn late_host_sources(tools: &Tools) -> Vec<Source> {
             "Processes that hold the GPU open and their memory and engine use.",
         )
         .gate(Gate::Root)
+        .group(CLIENTS_GROUP),
+        builtin(
+            "system/display-session.txt",
+            move |reader| {
+                session::display_session(
+                    reader,
+                    Path::new(debugfs::DEBUGFS_DRI),
+                    &devices,
+                    "system/display-session.txt",
+                )
+            },
+            Profile::Default,
+            "Login sessions (type, desktop, seat, state) and the process that holds DRM master on each GPU.",
+        )
+        .timeout(session::SOURCE_TIMEOUT)
         .group(CLIENTS_GROUP),
     ];
     // The firmware tool talks to the GPU's management engine interface, which can wake the device.
@@ -1093,7 +1110,7 @@ pub fn table(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
     let mut all = system_sources(tools);
     all.extend(kernel_sources(options));
     all.extend(device_sources(options));
-    all.extend(late_host_sources(tools));
+    all.extend(late_host_sources(options, tools));
     all.extend(process_sources(options));
     all.extend(pci_sources(options));
     all.extend(packages::package_sources(tools));
