@@ -339,9 +339,15 @@ const NEO_OPENCL: Layer = Layer {
             "tools/clinfo-list.txt",
             "tools/clinfo.txt",
             "tools/clinfo-limits.txt",
+            "tools/opencl-build.txt",
             "system/gpu-runtime.txt",
         ],
-        windows: &["tools/opencl.txt", "devices/khronos-icd.txt", "packages/umd-versions.txt"],
+        windows: &[
+            "tools/opencl.txt",
+            "tools/opencl-build.txt",
+            "devices/khronos-icd.txt",
+            "packages/umd-versions.txt",
+        ],
     },
 };
 
@@ -362,11 +368,17 @@ const COMPILER: Layer = Layer {
     entries: PerPlatform {
         linux: &[
             "tools/level-zero-build.txt",
+            "tools/opencl-build.txt",
             "system/gpu-runtime.txt",
             "system/ldconfig.txt",
             PACKAGE_LISTS,
         ],
-        windows: &["tools/level-zero-build.txt", "packages/umd-versions.txt", "tools/ocloc-version.txt"],
+        windows: &[
+            "tools/level-zero-build.txt",
+            "tools/opencl-build.txt",
+            "packages/umd-versions.txt",
+            "tools/ocloc-version.txt",
+        ],
     },
 };
 

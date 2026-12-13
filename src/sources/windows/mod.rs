@@ -516,6 +516,16 @@ DeviceName,DriverVersion,DriverDate,InfName,DeviceID,Manufacturer,IsSigned,Signe
         .timeout(crate::sources::opencl::SOURCE_TIMEOUT)
         .group(TOOL_GROUP),
     );
+    sources.push(
+        Source::builtin(
+            "tools/opencl-build.txt",
+            Box::new(|_reader| crate::sources::opencl_build::opencl_build("tools/opencl-build.txt")),
+            Profile::Default,
+            "Whether each GPU's OpenCL driver builds a small kernel from source: build log, time and binary size",
+        )
+        .timeout(crate::sources::opencl_build::SOURCE_TIMEOUT)
+        .group(crate::sources::level_zero::GROUP),
+    );
     if tools.vulkaninfo {
         sources.push(tool(
             "tools/vulkaninfo.txt",

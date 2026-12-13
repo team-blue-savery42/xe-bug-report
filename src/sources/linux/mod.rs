@@ -957,6 +957,18 @@ fn tool_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
         .timeout(level_zero::build::SOURCE_TIMEOUT)
         .group(level_zero::GROUP),
     );
+    out.push(
+        builtin(
+            "tools/opencl-build.txt",
+            |_| crate::sources::opencl_build::opencl_build("tools/opencl-build.txt"),
+            Profile::Default,
+            "Whether each GPU's OpenCL driver builds a small kernel from source: build log, time and binary size.",
+        )
+        .gate(Gate::DeviceAccess)
+        .available(system::any_render_node_accessible)
+        .timeout(crate::sources::opencl_build::SOURCE_TIMEOUT)
+        .group(level_zero::GROUP),
+    );
     if tools.vulkaninfo {
         out.push(tool_source(
             "tools/vulkaninfo.txt",

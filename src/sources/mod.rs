@@ -15,6 +15,8 @@ pub mod ocloc;
 #[cfg(any(target_os = "linux", windows))]
 pub mod opencl;
 #[cfg(any(target_os = "linux", windows))]
+pub mod opencl_build;
+#[cfg(any(target_os = "linux", windows))]
 pub mod probe_kernel;
 pub mod trace;
 #[cfg(any(windows, test))]

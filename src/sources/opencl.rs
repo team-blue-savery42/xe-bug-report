@@ -37,18 +37,25 @@ const END: &str = "end";
 /// The names of the `CL_DEVICE_TYPE_*` bits.
 const DEVICE_TYPES: &[&str] = &["default", "CPU", "GPU", "accelerator", "custom"];
 
-/// The `CL_*` name of a code, for the codes a query can meet.
+/// The `CL_*` name of a code, for the codes the listing and the compile check can meet.
 #[must_use]
 pub fn result_name(code: ClResult) -> Option<&'static str> {
     Some(match code {
         0 => "CL_SUCCESS",
         -1 => "CL_DEVICE_NOT_FOUND",
         -2 => "CL_DEVICE_NOT_AVAILABLE",
+        -3 => "CL_COMPILER_NOT_AVAILABLE",
         -5 => "CL_OUT_OF_RESOURCES",
         -6 => "CL_OUT_OF_HOST_MEMORY",
+        -11 => "CL_BUILD_PROGRAM_FAILURE",
         -30 => "CL_INVALID_VALUE",
         -32 => "CL_INVALID_PLATFORM",
         -33 => "CL_INVALID_DEVICE",
+        -34 => "CL_INVALID_CONTEXT",
+        -43 => "CL_INVALID_BUILD_OPTIONS",
+        -44 => "CL_INVALID_PROGRAM",
+        -45 => "CL_INVALID_PROGRAM_EXECUTABLE",
+        -46 => "CL_INVALID_KERNEL_NAME",
         -1001 => "CL_PLATFORM_NOT_FOUND_KHR",
         _ => return None,
     })
@@ -77,7 +84,7 @@ pub fn device_type(bits: u64) -> String {
 }
 
 /// Writes one line and flushes it.
-fn line(out: &mut dyn Write, text: &str) {
+pub(super) fn line(out: &mut dyn Write, text: &str) {
     let _ = writeln!(out, "{text}");
     let _ = out.flush();
 }
