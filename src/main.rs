@@ -56,18 +56,21 @@ fn main() {
         if arg == xe_bug_report::sources::opencl::CHILD_ARG {
             level_zero_child(xe_bug_report::sources::opencl::child_main, || false);
         }
+        if arg == xe_bug_report::sources::opencl_build::CHILD_ARG {
+            level_zero_child(xe_bug_report::sources::opencl_build::child_main, || false);
+        }
     }
     std::process::exit(real_main());
 }
 
 /// A Level Zero child (the Linux `--probe` fill of `sources::linux::liveness`, the enumeration of
 /// `sources::level_zero::info`, the metrics check of `sources::level_zero::metrics`, the compile
-/// check of `sources::level_zero::build`; also the OpenCL listing of `sources::opencl`, which loads
-/// the same driver): writes its report to stdout, then ends through the normal process exit when
+/// check of `sources::level_zero::build`; also the OpenCL listing of `sources::opencl` and the
+/// OpenCL compile check of `sources::opencl_build`, which load the same driver): writes its report to stdout, then ends through the normal process exit when
 /// `exit_cleanly` says the driver has nothing left on the GPU (its exit handlers then stop the
 /// runtime's engine batches), else at once (`_exit`, `TerminateProcess`), so a driver whose exit
 /// handlers hang on a wedged GPU cannot keep it alive. The enumeration, the metrics check, the
-/// compile check and the OpenCL listing submit no work and end at once.
+/// compile checks and the OpenCL listing submit no work and end at once.
 #[cfg(any(target_os = "linux", windows))]
 fn level_zero_child(child_main: fn(&mut dyn Write) -> i32, exit_cleanly: fn() -> bool) -> ! {
     let code = child_main(&mut std::io::stdout().lock());

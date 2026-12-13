@@ -105,6 +105,7 @@ fn covers_the_golden_paths_in_order() {
             "tools/level-zero-metrics.txt",
             "tools/level-zero-build.txt",
             "tools/opencl.txt",
+            "tools/opencl-build.txt",
             "tools/vulkaninfo.txt",
             "tools/sycl-ls.txt",
             "tools/ocloc-version.txt",
@@ -169,7 +170,7 @@ fn every_row_is_described_and_unique() {
         assert!(!s.rel_path.starts_with('/') && !s.rel_path.contains('\\'), "{}", s.rel_path);
         let group = if OPTIONAL_TOOL_ROWS.contains(&s.rel_path.as_str()) || s.rel_path == "tools/opencl.txt" {
             "usermode"
-        } else if s.rel_path.starts_with("tools/level-zero") {
+        } else if s.rel_path.starts_with("tools/level-zero") || s.rel_path == "tools/opencl-build.txt" {
             "level-zero"
         } else {
             "host"
@@ -183,12 +184,13 @@ fn every_row_is_described_and_unique() {
 }
 
 #[test]
-fn the_level_zero_children_run_in_their_own_guard_group() {
+fn the_level_zero_children_and_the_opencl_compile_check_run_in_their_own_guard_group() {
     let sources = rows(&SourceOptions::default());
     for (rel, timeout) in [
         ("tools/level-zero.txt", crate::sources::level_zero::info::SOURCE_TIMEOUT),
         ("tools/level-zero-metrics.txt", crate::sources::level_zero::metrics::SOURCE_TIMEOUT),
         ("tools/level-zero-build.txt", crate::sources::level_zero::build::SOURCE_TIMEOUT),
+        ("tools/opencl-build.txt", crate::sources::opencl_build::SOURCE_TIMEOUT),
     ] {
         let s = row(&sources, rel);
         assert!(matches!(s.spec, Spec::Builtin(_)), "{rel}");

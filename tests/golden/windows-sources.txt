@@ -44,6 +44,7 @@ tools/level-zero.txt
 tools/level-zero-metrics.txt
 tools/level-zero-build.txt
 tools/opencl.txt
+tools/opencl-build.txt
 tools/vulkaninfo.txt
 tools/sycl-ls.txt
 tools/ocloc-version.txt
