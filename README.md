@@ -456,7 +456,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | minimal | - | `kernel/config.txt` | Kernel build configuration for the GPU driver, debug checks and IOMMU. |
 | default | - | `kernel/modprobe-config.txt` | modprobe options and blacklists for the GPU modules, and the xe configfs state. |
 | default | - | `kernel/dkms.txt` | Out-of-tree kernel modules. |
-| default | - | `kernel/firmware.txt` | GPU firmware blobs installed on the host. |
+| default | - | `kernel/firmware.txt` | GPU firmware the drivers request and whether each is installed; the firmware blobs installed. |
 | default | root | `kernel/xe-parameters/` | Current xe driver module parameters. |
 | default | root | `kernel/drm-debug.txt` | DRM debug message mask. |
 | minimal | - | `devices/<dev>/power.txt` | Runtime power state of the GPU and its bridges, read before anything wakes it. |
@@ -623,6 +623,13 @@ Notes on the Linux table:
   `drm` or `vfio`, and the `xe` configfs tree. This is how an unprivileged run learns that
   `xe.force_probe`, `enable_psr` or `wedged_mode` were set, since most `xe` module parameters are
   readable by root only.
+- `kernel/firmware.txt` starts with the firmware each module requests (`modinfo -F firmware xe` and
+  `i915`) and whether the kernel's firmware loader would find it: each name is looked up, plain or
+  with `.zst` or `.xz`, in `firmware_class.path`, `/lib/firmware/updates/<release>`,
+  `/lib/firmware/updates`, `/lib/firmware/<release>` and `/lib/firmware`, and the names found
+  nowhere are listed (at most 50 per module). The modules request the firmware of every platform
+  they support, so a missing blob matters only for the GPU it belongs to; its file name starts
+  with the platform (`bmg_`, `lnl_`, `adlp_`).
 - `system/platform-devices.txt` lists the management engine devices with their firmware versions (the
   `gscfi` one that belongs to the GPU gives the GSC firmware version without root), the GPU's flash
   partitions, the telemetry regions with their `guid` and the perf events the driver registers

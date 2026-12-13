@@ -32,7 +32,7 @@ default  -              kernel/modinfo-i915.txt                      Version and
 minimal  -              kernel/config.txt                            Kernel build configuration for the GPU driver, debug checks and IOMMU.
 default  -              kernel/modprobe-config.txt                   modprobe options and blacklists for the GPU modules, and the xe configfs state.
 default  -              kernel/dkms.txt                              Out-of-tree kernel modules.
-default  -              kernel/firmware.txt                          GPU firmware blobs installed on the host.
+default  -              kernel/firmware.txt                          GPU firmware the drivers request and whether each is installed; the firmware blobs installed.
 default  root           kernel/xe-parameters/                        Current xe driver module parameters.
 default  root           kernel/drm-debug.txt                         DRM debug message mask.
 minimal  -              devices/0000-03-00.0/power.txt               Runtime power state of the GPU and its bridges, read before anything wakes it.

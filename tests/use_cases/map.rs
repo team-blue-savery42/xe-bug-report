@@ -238,6 +238,7 @@ const GPU_FIRMWARE: Layer = Layer {
     name: "GPU firmware (GuC, HuC, GSC, DMC)",
     projects: &[LINUX_FIRMWARE, IGSC],
     checks: linux_only(&[
+        "modinfo -F firmware xe",
         "sudo dmesg | grep -iE 'guc|huc|gsc|dmc'",
         "sudo cat /sys/kernel/debug/dri/<n>/gt0/uc/guc_info",
         "sudo igsc fw version",
