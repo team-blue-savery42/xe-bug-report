@@ -122,6 +122,6 @@ runtime, VA-API or VPL calls to the media driver, Vulkan or OpenGL calls to Mesa
 |---|---|---|---|
 | SR-IOV in the kernel driver | [drm/xe](https://gitlab.freedesktop.org/drm/xe/kernel): [issues](https://gitlab.freedesktop.org/drm/xe/kernel/-/issues) | `grep -s . /sys/bus/pci/devices/<bdf>/sriov_*`<br>bundle: `devices/<dev>/links.txt`, `devices/<dev>/sysfs/` | - |
 | Containers, virtual machines and isolation | the container runtime or hypervisor: its vendor or the distribution<br>Windows: Microsoft, through the Feedback Hub | `systemd-detect-virt`<br>`cat /proc/1/cgroup`<br>bundle: `system/container.txt`, `system/virt.txt`, `system/virt-container.txt` | `Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard -ClassName Win32_DeviceGuard`<br>bundle: `system/isolation.txt` |
-| The WSL GPU path (/dev/dxg) | [WSL](https://github.com/microsoft/WSL): [issues](https://github.com/microsoft/WSL/issues) | `ls -l /dev/dxg /usr/lib/wsl/lib`<br>bundle: `system/wsl.txt` | - |
+| The WSL GPU path (/dev/dxg) | [WSL](https://github.com/microsoft/WSL): [issues](https://github.com/microsoft/WSL/issues) | `ls -l /dev/dxg /usr/lib/wsl/lib`<br>bundle: `system/wsl.txt` | `wsl --version`<br>`wsl --list --verbose`<br>bundle: `system/wsl.txt` |
 
 <!-- use-cases:end -->

@@ -833,8 +833,11 @@ const ISOLATION: Layer = Layer {
 const WSL_GPU: Layer = Layer {
     name: "The WSL GPU path (/dev/dxg)",
     projects: &[WSL],
-    checks: linux_only(&["ls -l /dev/dxg /usr/lib/wsl/lib"]),
-    entries: linux_only(&["system/wsl.txt"]),
+    checks: PerPlatform {
+        linux: &["ls -l /dev/dxg /usr/lib/wsl/lib"],
+        windows: &["wsl --version", "wsl --list --verbose"],
+    },
+    entries: both(&["system/wsl.txt"]),
 };
 
 const NOTHING: &[&str] = &[];

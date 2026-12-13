@@ -75,6 +75,7 @@ fn covers_the_golden_paths_in_order() {
             "system/power-requests.txt",
             "system/gpu-counters.txt",
             "system/isolation.txt",
+            "system/wsl.txt",
             "system/bcdedit.txt",
             "devices/pnputil-devices.txt",
             "devices/pnputil-drivers.txt",
@@ -237,6 +238,7 @@ fn profiles_are_as_documented() {
         "system/power-requests.txt",
         "system/gpu-counters.txt",
         "system/isolation.txt",
+        "system/wsl.txt",
         "system/bcdedit.txt",
         "devices/directx-registry.txt",
         "devices/gpu-preference-registry.txt",
@@ -279,6 +281,7 @@ fn timeouts_caps_and_flags_are_as_documented() {
     assert_eq!(t("kernel/"), Duration::from_secs(120));
     assert_eq!(t("packages/driverquery.csv"), Duration::from_secs(30));
     assert_eq!(t("tools/dxdiag/"), Duration::from_secs(120));
+    assert_eq!(t("system/wsl.txt"), Duration::from_secs(50));
     for rel in [
         "system/monitors.txt",
         "system/power-sleep-states.txt",

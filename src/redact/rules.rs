@@ -457,10 +457,24 @@ fn parse_ipv4(text: &[u8], mut pos: usize) -> Option<usize> {
     Some(pos)
 }
 
+/// Whether the text before `i` ends with the word `version`, then optional spaces, `:` or `=`:
+/// `WSL version: 2.6.1.0` is a four-part version number, not an address.
+fn follows_version_word(text: &[u8], i: usize) -> bool {
+    let before = &text[..i];
+    let end = before.iter().rposition(|&b| !matches!(b, b' ' | b'\t' | b':' | b'=')).map_or(0, |p| p + 1);
+    let Some(start) = end.checked_sub(b"version".len()) else { return false };
+    end < i
+        && before[start..end].eq_ignore_ascii_case(b"version")
+        && (start == 0 || !is_word_char(before[start - 1]))
+}
+
 /// Length of a non-loopback IPv4 address at `i` (a digit) that is not part of a longer dotted
-/// number; 0 when none starts here.
+/// number or a version number; 0 when none starts here.
 fn ipv4_length(text: &[u8], i: usize) -> usize {
     if i > 0 && (text[i - 1] == b'.' || text[i - 1] == b'-') {
+        return 0;
+    }
+    if follows_version_word(text, i) {
         return 0;
     }
     let Some(end) = parse_ipv4(text, i) else {
