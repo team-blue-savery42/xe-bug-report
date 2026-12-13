@@ -6,6 +6,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value};
 
+use crate::bundle::results::report_lines;
 use crate::bundle::source::{Gate, Source, Status};
 use crate::bundle::writer::{Artifact, BundleResult};
 
@@ -85,6 +86,8 @@ impl Tally {
 /// ```text
 /// Wrote xe-bug-report-20261110T163311Z.zip (713.5 KiB)
 ///   53 sources: 39 complete, 6 partial, 8 not collected
+///   checks (results.txt):
+///     tools/level-zero-build.txt: 0000:03:00.0: built in 52 ms, native binary 6.1 KiB, kernel created
 ///   needs root: 4 not collected, 2 partial
 ///   needs root or CAP_SYS_ADMIN: 1 not collected, 4 partial
 ///   other reasons: 3 not collected
@@ -93,7 +96,8 @@ impl Tally {
 /// ```
 ///
 /// "Partial" sources are in the archive but incomplete (a size cap, or some files denied); "not
-/// collected" ones are absent (skipped, timed out or failed). Each gate that cost something gets
+/// collected" ones are absent (skipped, timed out or failed). The `checks` lines are the result
+/// lines of the check files ([`crate::bundle::results`]). Each gate that cost something gets
 /// one line, in gate order. When `privilege` is [`Privilege::Privileged`], sudo cannot help: the
 /// root and CAP_SYS_ADMIN lines merge into one "denied even with root privileges" line and the
 /// sudo hint is left out. With `verbose`, every source that is not complete is listed with its
@@ -131,6 +135,12 @@ pub fn format_report(result: &BundleResult, output: &Path, privilege: Privilege,
     }
     text.push_str(&line);
     text.push('\n');
+    if !result.results.is_empty() {
+        let _ = writeln!(text, "  checks ({}):", crate::bundle::results::RESULTS_NAME);
+        for check in report_lines(&result.results) {
+            let _ = writeln!(text, "  {check}");
+        }
+    }
     if overall.is_empty() {
         return text;
     }

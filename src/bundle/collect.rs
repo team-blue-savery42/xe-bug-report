@@ -41,8 +41,8 @@ pub const UNSUPPORTED_REASON: &str = "not supported by this xpu-smi build";
 /// The reason of an artifact whose entry could not be written to the archive.
 pub const ARCHIVE_WRITE_REASON: &str = "could not write to the archive";
 
-/// The entry the writer adds last; no source may use it.
-const RESERVED_ENTRIES: &[&str] = &["manifest.json"];
+/// The entries the writer adds after the sources; no source may use them.
+const RESERVED_ENTRIES: &[&str] = &["results.txt", "manifest.json"];
 /// The placeholder in command arguments for a private temporary directory.
 const OUTDIR_TOKEN: &str = "{outdir}";
 /// The prefix of that directory's name.

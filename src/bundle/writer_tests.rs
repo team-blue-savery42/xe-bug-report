@@ -40,7 +40,7 @@ fn fake_sources(dir: &Path) -> Arc<[Source]> {
             Box::new(|_| {
                 vec![crate::bundle::source::Produced {
                     rel_path: "kernel/b.txt".into(),
-                    data: b"built".to_vec(),
+                    data: b"A check.\n\nresult: built\n\ndetails\n".to_vec(),
                     ..Default::default()
                 }]
             }),
@@ -122,9 +122,13 @@ fn a_bundle_lists_manifest_last_and_passes_unzip() {
             "tools/out/stdout.txt",
             "tools/out/f",
             "kernel/b.txt",
+            "results.txt",
             "manifest.json"
         ]
     );
+    assert_eq!(result.results.len(), 1);
+    let results = entry_text(&output, "results.txt").unwrap();
+    assert!(results.ends_with("\nkernel/b.txt\n  built\n"), "{results}");
 
     let manifest = manifest_of(&output).unwrap();
     assert_eq!(manifest["schema"], 1);
@@ -212,7 +216,7 @@ fn an_expired_deadline_still_finishes_the_archive() {
     assert!(result.artifacts.iter().all(|a| a.reason == "collector deadline reached"));
     let Some(test) = unzip(&["-t"], &output) else { return };
     assert!(test.contains("No errors detected"), "{test}");
-    assert_eq!(unzip(&["-Z1"], &output).unwrap().trim(), "manifest.json");
+    assert_eq!(unzip(&["-Z1"], &output).unwrap().trim(), "results.txt\nmanifest.json");
 }
 
 #[test]

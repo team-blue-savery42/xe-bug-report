@@ -4,6 +4,7 @@
 pub mod collect;
 pub mod identity;
 pub mod manifest;
+pub mod results;
 pub mod source;
 pub mod summary;
 pub mod writer;

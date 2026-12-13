@@ -15,7 +15,9 @@ a process id; `kernel.cl` is any OpenCL C kernel, such as the one the compile ch
 
 A problem usually belongs to the lowest layer whose check fails. When every layer checks out, it
 belongs to the layer the failing call enters first: Level Zero or OpenCL calls to the compute
-runtime, VA-API or VPL calls to the media driver, Vulkan or OpenGL calls to Mesa.
+runtime, VA-API or VPL calls to the media driver, Vulkan or OpenGL calls to Mesa. In a bundle,
+`results.txt` gathers the result lines of the check files, so it is the place to start looking for
+that layer.
 
 <!-- use-cases:begin (generated from tests/use_cases/map.rs) -->
 ## Device and kernel driver
