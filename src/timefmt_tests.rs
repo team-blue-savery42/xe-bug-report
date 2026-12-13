@@ -31,6 +31,18 @@ fn formats_the_epoch_and_other_instants() {
 }
 
 #[test]
+fn fractions_and_offsets_are_formatted() {
+    let t = at(SAMPLE) + Duration::from_micros(250_017);
+    assert_eq!(utc_iso8601_micros(t), "2026-11-10T14:28:03.250017Z");
+    assert_eq!(utc_iso8601_millis(t), "2026-11-10T14:28:03.250Z");
+    assert_eq!(utc_iso8601_millis(UNIX_EPOCH - Duration::from_millis(1500)), "1969-12-31T23:59:58.000Z");
+    assert_eq!(from_epoch(Duration::from_secs(1)), at(1));
+    assert_eq!(utc_offset(-5 * 3600), "-05:00");
+    assert_eq!(utc_offset(19_800), "+05:30");
+    assert_eq!(utc_offset(0), "+00:00");
+}
+
+#[test]
 fn sub_second_parts_are_dropped() {
     let t = at(SAMPLE) + Duration::from_millis(999);
     assert_eq!(utc_iso8601(t), "2026-11-10T14:28:03Z");

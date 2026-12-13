@@ -173,6 +173,13 @@ fn table_for(
         TIMEOUT_60S,
         "systeminfo: hardware, firmware and hotfix summary",
     ));
+    sources.push(powershell(
+        "system/clocks.txt",
+        scripts::CLOCKS,
+        Profile::Minimal,
+        TIMEOUT_30S,
+        "UTC time, the local offset from UTC and the last boot time",
+    ));
     sources.push(Source::builtin(
         "system/env.txt",
         Box::new(|_reader| host::produce_environment()),

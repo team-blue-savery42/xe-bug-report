@@ -230,6 +230,10 @@ pub fn kmsg_timestamp(record: &[u8]) -> Option<Duration> {
 
 /// The `journalctl` arguments that print the kernel log.
 ///
+/// The output is JSON, one object per line, so each record carries both its printk stamp
+/// (`_SOURCE_MONOTONIC_TIMESTAMP`) and the wall-clock time (`__REALTIME_TIMESTAMP`); see
+/// [`render_journal_json`].
+///
 /// Without a window the log is that of one boot (`-k -b N`), limited to the last
 /// [`JOURNAL_MAX_LINES`] lines. With a window it is the last `since` from any boot: `-k` implies
 /// `-b`, so the kernel messages are selected with the match `_TRANSPORT=kernel` instead.
@@ -245,8 +249,68 @@ pub fn journal_argv(since: Option<Duration>, previous_boot: bool) -> Vec<String>
         argv.extend(["-k", "-b", if previous_boot { "-1" } else { "0" }].map(str::to_owned));
         argv.extend(["-n".to_owned(), JOURNAL_MAX_LINES.to_string()]);
     }
-    argv.extend(["--no-pager", "-q", "-o", "short-monotonic"].map(str::to_owned));
+    argv.extend(
+        ["--no-pager", "-q", "-o", "json", "--output-fields=MESSAGE,_SOURCE_MONOTONIC_TIMESTAMP,_BOOT_ID"]
+            .map(str::to_owned),
+    );
     argv
+}
+
+/// A journal field holding microseconds as a decimal string.
+fn journal_micros(record: &serde_json::Value, key: &str) -> Option<u64> {
+    record.get(key)?.as_str()?.parse().ok()
+}
+
+/// A journal `MESSAGE`: a string, or an array of bytes when it is not valid UTF-8.
+fn journal_message(record: &serde_json::Value) -> String {
+    match record.get("MESSAGE") {
+        Some(serde_json::Value::String(text)) => text.clone(),
+        Some(serde_json::Value::Array(bytes)) => {
+            let bytes: Vec<u8> =
+                bytes.iter().filter_map(|b| b.as_u64().and_then(|b| u8::try_from(b).ok())).collect();
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+        _ => String::new(),
+    }
+}
+
+/// The kernel log text from `journalctl -o json` output: `[  seconds.micros] <UTC time> message`
+/// per record, the printk stamp first as `dmesg` shows it, then the wall-clock time the journal
+/// recorded, to the millisecond. A record from another boot than the one before it is preceded by
+/// `-- next boot --`. Lines that are not JSON objects (journalctl's own notes) are kept; an object
+/// cut short by the output cap is dropped.
+#[must_use]
+pub fn render_journal_json(output: &[u8]) -> Vec<u8> {
+    use crate::timefmt::{from_epoch, utc_iso8601_millis};
+    let mut text = String::new();
+    let mut boot: Option<String> = None;
+    for line in String::from_utf8_lossy(output).lines() {
+        if !line.starts_with('{') {
+            let _ = writeln!(text, "{line}");
+            continue;
+        }
+        let Ok(record) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let this_boot = record.get("_BOOT_ID").and_then(|b| b.as_str()).map(str::to_owned);
+        if boot.is_some() && this_boot.is_some() && boot != this_boot {
+            text.push_str("-- next boot --\n");
+        }
+        if this_boot.is_some() {
+            boot = this_boot;
+        }
+        let stamp = journal_micros(&record, "_SOURCE_MONOTONIC_TIMESTAMP")
+            .or_else(|| journal_micros(&record, "__MONOTONIC_TIMESTAMP"))
+            .unwrap_or(0);
+        let wall = journal_micros(&record, "__REALTIME_TIMESTAMP")
+            .map_or_else(|| "-".to_owned(), |us| utc_iso8601_millis(from_epoch(Duration::from_micros(us))));
+        let _ = writeln!(
+            text,
+            "[{:5}.{:06}] {wall} {}",
+            stamp / 1_000_000,
+            stamp % 1_000_000,
+            journal_message(&record).trim_end()
+        );
+    }
+    text.into_bytes()
 }
 
 /// A window in whole minutes, at least one.
@@ -600,8 +664,9 @@ pub fn classify_journal(exit_code: i32, output: &str) -> JournalVerdict {
     ];
     // journalctl's own diagnostics are one or two short lines. A real log can contain the same
     // words ("GuC firmware: version not available"), so the markers count only in short output
-    // that holds no log line (`-o short-monotonic` lines start with a bracketed timestamp).
-    let diagnostic = output.len() <= DIAGNOSTIC_MAX && !output.lines().any(|l| l.starts_with('['));
+    // that holds no log line (a JSON record starts with `{`; a rendered line with a bracketed stamp).
+    let diagnostic =
+        output.len() <= DIAGNOSTIC_MAX && !output.lines().any(|l| l.starts_with('[') || l.starts_with('{'));
     if diagnostic && ABSENT.iter().any(|marker| output.contains(marker)) {
         return JournalVerdict::NoPersistentJournal;
     }

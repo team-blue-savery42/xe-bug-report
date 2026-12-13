@@ -749,6 +749,39 @@ pub fn os_release_fallback_builtin(reader: &dyn Reader, rel_path: &str) -> Vec<P
     vec![collected(rel_path, result.data, "/usr/lib/os-release")]
 }
 
+/// The text of `system/clocks.txt` from clocks read together and the number of suspends this boot.
+#[must_use]
+pub fn clocks_text(clocks: &crate::sys::unix::Clocks, suspends: Option<&str>) -> String {
+    use crate::timefmt::{from_epoch, utc_iso8601_micros, utc_offset};
+    let seconds = |d: std::time::Duration| format!("{}.{:06}", d.as_secs(), d.subsec_micros());
+    format!(
+        "Clocks at collection, read together: they turn the kernel's boot clock (the kernel log, \
+         /dev/kmsg) into wall-clock time. The boot clock stops while suspended, so boottime minus \
+         monotonic is the time suspended this boot.\n\n\
+         realtime: {}\nrealtime seconds: {}\nmonotonic: {} s\nboottime: {} s\n\
+         suspended this boot: {} s\nsuspends this boot: {}\nlocal offset: {}\n",
+        utc_iso8601_micros(from_epoch(clocks.realtime)),
+        seconds(clocks.realtime),
+        seconds(clocks.monotonic),
+        seconds(clocks.boottime),
+        seconds(clocks.boottime.saturating_sub(clocks.monotonic)),
+        suspends.unwrap_or("unknown"),
+        utc_offset(clocks.utc_offset_secs),
+    )
+}
+
+/// The `system/clocks.txt` source.
+#[must_use]
+pub fn clocks_builtin(reader: &dyn Reader, rel_path: &str) -> Vec<Produced> {
+    let clocks = crate::sys::unix::clocks_now();
+    let suspends = super::probes::read_value(reader, Path::new("/sys/power/suspend_stats/success"));
+    vec![collected(
+        rel_path,
+        clocks_text(&clocks, suspends.as_deref()),
+        "clock_gettime; /sys/power/suspend_stats/success",
+    )]
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 #[path = "system_tests.rs"]

@@ -3,6 +3,7 @@
 xpu-smi/version.txt
 system/os.txt
 system/systeminfo.txt
+system/clocks.txt
 system/env.txt
 system/id.txt
 system/wmi-video.txt

@@ -206,6 +206,12 @@ fn system_sources(tools: &Tools) -> Vec<Source> {
         .available(system::has_sys_admin),
     );
     out.push(builtin(
+        "system/clocks.txt",
+        |reader| system::clocks_builtin(reader, "system/clocks.txt"),
+        Profile::Minimal,
+        "Realtime, monotonic and boot clocks read together, suspends this boot and the local UTC offset.",
+    ));
+    out.push(builtin(
         "system/env.txt",
         |_| system::env_builtin("system/env.txt"),
         Profile::Minimal,

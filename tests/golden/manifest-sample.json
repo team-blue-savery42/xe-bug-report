@@ -103,7 +103,7 @@
     {
       "path": "kernel/kmsg.txt",
       "status": "collected",
-      "via": "journalctl -k -b 0 -n 200000 --no-pager -q -o short-monotonic",
+      "via": "journalctl -k -b 0 -n 200000 --no-pager -q -o json --output-fields=MESSAGE,_SOURCE_MONOTONIC_TIMESTAMP,_BOOT_ID",
       "bytes": 1984307,
       "ms": 1724
     },
