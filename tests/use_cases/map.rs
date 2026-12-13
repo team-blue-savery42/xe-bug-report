@@ -208,6 +208,8 @@ const CRASHED_LIBRARY: Project =
     project("the library at the top of the backtrace", "", "that library's project, from the rows above");
 const ISOLATION_VENDOR: Project =
     project("the container runtime or hypervisor", "", "its vendor or the distribution");
+const COMPOSITOR_PROJECT: Project =
+    project("the compositor or X server", "", "the compositor's or desktop's bug tracker");
 
 const PLATFORM_LINK: Layer = Layer {
     name: "PCIe link, BARs and platform firmware",
@@ -582,16 +584,21 @@ const KMS: Layer = Layer {
 
 const COMPOSITOR: Layer = Layer {
     name: "Monitors and the window manager",
-    projects: &[WINDOWS],
-    checks: windows_only(&[
-        "Get-CimInstance -Namespace root\\wmi -ClassName WmiMonitorConnectionParams",
-        "reg query HKLM\\SOFTWARE\\Microsoft\\Windows\\Dwm",
-    ]),
-    entries: windows_only(&[
-        "system/monitors.txt",
-        "kernel/dwm-registry.txt",
-        "kernel/graphics-channel-events.txt",
-    ]),
+    projects: &[COMPOSITOR_PROJECT, WINDOWS],
+    checks: PerPlatform {
+        linux: &[
+            "loginctl show-session <id> -p Type -p Desktop -p State",
+            "sudo cat /sys/kernel/debug/dri/<n>/clients",
+        ],
+        windows: &[
+            "Get-CimInstance -Namespace root\\wmi -ClassName WmiMonitorConnectionParams",
+            "reg query HKLM\\SOFTWARE\\Microsoft\\Windows\\Dwm",
+        ],
+    },
+    entries: PerPlatform {
+        linux: &["system/display-session.txt", "devices/<dev>/display.txt"],
+        windows: &["system/monitors.txt", "kernel/dwm-registry.txt", "kernel/graphics-channel-events.txt"],
+    },
 };
 
 const XPU_SMI: Layer = Layer {

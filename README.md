@@ -474,6 +474,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | minimal | - | `system/platform-devices.txt` | Management engine firmware, flash partitions, telemetry regions and perf events. |
 | default | - | `system/power.txt` | Power supplies, platform profile, power limits, temperatures and CPU governor. |
 | default | root | `system/drm-clients.txt` | Processes that hold the GPU open and their memory and engine use. |
+| default | - | `system/display-session.txt` | Login sessions (type, desktop, seat, state) and the process that holds DRM master on each GPU. |
 | default | root | `system/igsc.txt` | GSC firmware, firmware data and option ROM versions of each discrete GPU. |
 | minimal | root | `processes/<pid>/` | GPU libraries, GPU runtime environment and thread wait states of a process (--pid). |
 | default | - | `pci/lspci-nn.txt` | PCI devices with numeric ids. |
@@ -772,6 +773,12 @@ Notes on the Linux table:
   can be listed, and the source is then `truncated` with `needs root`. Every read goes through the
   guarded reader, and the scan stops after 5 seconds. `xpu-smi/<dev>/ps.json` is the unprivileged
   view of the same question.
+- `system/display-session.txt` lists the login sessions from `loginctl show-session` (type
+  `x11`, `wayland` or `tty`, desktop, seat, state; not the user name or remote host), because under
+  sudo the caller's `XDG_SESSION_TYPE` and `WAYLAND_DISPLAY` are gone. With root it also reads the
+  `clients` file of each GPU's debugfs directory and names the process that holds DRM master, the
+  display server; `systemd-logind` usually shows as master as well, because it opens the card for
+  the session.
 - `processes/<pid>/` exists only for the processes named with `--pid`, whatever the profile. The
   libraries listed are the compute runtime set of `system/gpu-runtime.txt` plus `libigdrcl`,
   `libmesa*` and `libvulkan_intel*`; a path ending in ` (deleted)` is a library that was replaced on
@@ -1264,7 +1271,7 @@ A GPU problem often comes with a hung driver, and a hung read must not hang the 
   process group (Linux) or job object (Windows) at the limit.
 - Sources are grouped: the sources of one GPU form a group; on Linux the user-mode tools
   (`vulkaninfo`, `eglinfo`, `clinfo`, `vainfo`, ...) form another, the scan for processes that hold
-  the GPU open a third and the reading of the user's home and working directory files a fourth,
+  the GPU open and the DRM master lookup a third and the reading of the user's home and working directory files a fourth,
   because those open the render node, read driver statistics or may stall on a network file system;
   all the others (host files, other host tools) form the last. When one read in a group does not
   return in time, the helper is abandoned, that source is recorded as `timed_out`, and the remaining

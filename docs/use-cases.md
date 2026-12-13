@@ -83,7 +83,7 @@ runtime, VA-API or VPL calls to the media driver, Vulkan or OpenGL calls to Mesa
 | Layer | Owner and where to report | Linux | Windows |
 |---|---|---|---|
 | Display in the kernel driver (KMS) | [drm/xe](https://gitlab.freedesktop.org/drm/xe/kernel): [issues](https://gitlab.freedesktop.org/drm/xe/kernel/-/issues)<br>[drm/i915](https://gitlab.freedesktop.org/drm/i915/kernel): [issues](https://gitlab.freedesktop.org/drm/i915/kernel/-/issues) | `grep . /sys/class/drm/card<n>-*/status`<br>`sudo cat /sys/kernel/debug/dri/<n>/i915_display_info`<br>bundle: `devices/<dev>/display.txt`, `devices/<dev>/debugfs/` | - |
-| Monitors and the window manager | Windows: Microsoft, through the Feedback Hub | - | `Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorConnectionParams`<br>`reg query HKLM\SOFTWARE\Microsoft\Windows\Dwm`<br>bundle: `system/monitors.txt`, `kernel/dwm-registry.txt`, `kernel/graphics-channel-events.txt` |
+| Monitors and the window manager | the compositor or X server: the compositor's or desktop's bug tracker<br>Windows: Microsoft, through the Feedback Hub | `loginctl show-session <id> -p Type -p Desktop -p State`<br>`sudo cat /sys/kernel/debug/dri/<n>/clients`<br>bundle: `system/display-session.txt`, `devices/<dev>/display.txt` | `Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorConnectionParams`<br>`reg query HKLM\SOFTWARE\Microsoft\Windows\Dwm`<br>bundle: `system/monitors.txt`, `kernel/dwm-registry.txt`, `kernel/graphics-channel-events.txt` |
 
 ## Telemetry and management
 

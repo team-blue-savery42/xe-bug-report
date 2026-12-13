@@ -257,7 +257,7 @@ fn device_sources_carry_the_device_group_and_directory() {
     }
     for source in &sources {
         // The scan of other processes has a group of its own: a stuck read must not stop the host sources.
-        if source.rel_path == "system/drm-clients.txt" {
+        if source.rel_path == "system/drm-clients.txt" || source.rel_path == "system/display-session.txt" {
             assert_eq!(source.group, "drm-clients");
         } else if source.rel_path == "system/umd-config.txt" {
             // It reads files in the home and working directories, which can stall.
