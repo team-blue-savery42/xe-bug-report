@@ -8,6 +8,7 @@ pub mod listings;
 pub mod scripts;
 pub mod trace;
 pub mod wer;
+pub mod wsl;
 
 use std::path::Path;
 use std::time::Duration;
@@ -253,6 +254,15 @@ DeviceName,DriverVersion,DriverDate,InfName,DeviceID,Manufacturer,IsSigned,Signe
         TIMEOUT_30S,
         "virtualization-based security, code integrity and hypervisor state",
     ));
+    sources.push(
+        Source::builtin(
+            "system/wsl.txt",
+            Box::new(|_reader| wsl::wsl_report("system/wsl.txt")),
+            Profile::Default,
+            "WSL version, the Direct3D and DXCore libraries it maps into guests, and each distribution's state",
+        )
+        .timeout(wsl::SOURCE_TIMEOUT),
+    );
     sources.push(
         command(
             "system/bcdedit.txt",

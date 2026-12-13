@@ -14,6 +14,7 @@ system/power-pcie.txt
 system/power-requests.txt
 system/gpu-counters.txt
 system/isolation.txt
+system/wsl.txt
 system/bcdedit.txt
 devices/pnputil-devices.txt
 devices/pnputil-drivers.txt

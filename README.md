@@ -864,6 +864,7 @@ Notes on the Linux table:
 | default | elevated | `system/power-requests.txt` | what is keeping the display or system awake |
 | default | - | `system/gpu-counters.txt` | one sample of GPU engine utilisation and memory use per process |
 | default | - | `system/isolation.txt` | virtualization-based security, code integrity and hypervisor state |
+| default | - | `system/wsl.txt` | WSL version, the Direct3D and DXCore libraries it maps into guests, and each distribution's state |
 | default | elevated | `system/bcdedit.txt` | boot settings such as test signing and debug mode |
 | minimal | - | `devices/pnputil-devices.txt` | display devices, their problem status and driver candidates |
 | default | - | `devices/pnputil-drivers.txt` | display drivers in the driver store |
@@ -932,6 +933,11 @@ Notes on the Windows table:
   file, then PATH), one `# <tool>: <path>` line each.
 - `system/isolation.txt`: `Win32_DeviceGuard` answers only in an elevated prompt; the file says so
   when it is empty.
+- `system/wsl.txt` runs `wsl --version`, `wsl --status` and `wsl --list --verbose`, none of which
+  starts a distribution, with `WSL_UTF8=1` (older builds ignore it and print UTF-16, which is
+  converted). The top names the WSL version with its Direct3D and DXCore libraries, the ones mapped
+  into guests for `/dev/dxg`, and each distribution with its state and WSL version (WSL 1 has no GPU
+  path). It is skipped where `wsl.exe` is missing.
 - `system/gpu-counters.txt` reads the counters by their English paths. `Get-Counter` takes paths in
   the display language, so on a localised Windows that finds nothing; the file then says so and
   reads the same counters from the WMI performance classes
@@ -1092,7 +1098,8 @@ Matching rules:
 - Serials: values of `serial`, `serial number`, `serial_number`, `serialnumber` and `uuid` keys, and
   any 8-4-4-4-12 UUID.
 - Addresses: MAC, IPv4 and IPv6. Loopback, `0.0.0.0`, PCI addresses, times and version numbers are
-  left alone.
+  left alone. A four-part version with every part below 256 reads as an IPv4 address, so it is kept
+  only right after the word `version` (`WSL version: 2.6.1.0`).
 - JSON: values under keys ending in `serial`, `serialnumber` or `uuid`, or named `hostname` or
   `host_name`, become the token; other strings get text redaction; keys never change.
 

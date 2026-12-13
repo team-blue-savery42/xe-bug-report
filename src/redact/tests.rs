@@ -196,6 +196,8 @@ fn ipv4() {
             ("255.255.255.255 0.1.2.3", "<ipv4> <ipv4>"),
             ("inet 192.0.2.3 brd 192.0.2.255", "inet <ipv4> brd <ipv4>"),
             ("inet addr:192.0.2.3", "inet addr:<ipv4>"),
+            // Only the word itself marks a version: an address after other words is still one.
+            ("conversion 192.0.2.3", "conversion <ipv4>"),
         ],
     );
     check_same(
@@ -208,6 +210,9 @@ fn ipv4() {
             "26.37.039980.21751",
             "1.2.3.4.5",
             "192.0.2.3.4",
+            "WSL version: 2.6.1.0",
+            "WSL version 2.6.1.0 (Direct3D 1.611.1)",
+            "Version=10.0.0.1",
             "v1.2.3.4",
             "foo-1.2.3.4",
             "1.2.3.4a",
