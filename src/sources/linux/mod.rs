@@ -5,6 +5,7 @@
 //! system, kernel, per-device, PCI, packages and tools. The xpu-smi views are appended by
 //! [`crate::sources`], after this table.
 
+pub mod activity;
 pub mod coredump;
 pub mod debugfs;
 pub mod display;
@@ -57,7 +58,8 @@ const TOOL_TIMEOUT: Duration = Duration::from_secs(20);
 const TOOL_GROUP: &str = "usermode";
 /// The guard group of the sources that read files in the user's home and working directories.
 const USER_FILES_GROUP: &str = "user-files";
-/// The guard group of the scan for processes that hold the GPU open and of the DRM master lookup.
+/// The guard group of the scans for processes that hold the GPU open: the client list, the DRM
+/// master lookup and the activity sample.
 const CLIENTS_GROUP: &str = "drm-clients";
 /// The guard group of the GPU firmware tool, which talks to the GPU's management engine.
 const IGSC_GROUP: &str = "igsc";
@@ -716,6 +718,7 @@ fn device_sources(options: &SourceOptions) -> Vec<Source> {
 /// device.
 fn late_host_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
     let devices = options.devices.clone();
+    let sampled = options.devices.clone();
     let mut out = vec![
         builtin(
             "system/platform-devices.txt",
@@ -751,6 +754,22 @@ fn late_host_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
             "Login sessions (type, desktop, seat, state) and the process that holds DRM master on each GPU.",
         )
         .timeout(session::SOURCE_TIMEOUT)
+        .group(CLIENTS_GROUP),
+        builtin(
+            "system/gpu-activity.txt",
+            move |reader| {
+                activity::gpu_activity(
+                    reader,
+                    &sampled,
+                    Path::new(debugfs::DEBUGFS_DRI),
+                    Path::new("/proc"),
+                    "system/gpu-activity.txt",
+                )
+            },
+            Profile::Default,
+            "Two readings 2 s apart: each GT's frequency, idle residency and throttle reasons, and each client's engine use.",
+        )
+        .timeout(activity::SOURCE_TIMEOUT)
         .group(CLIENTS_GROUP),
     ];
     // The firmware tool talks to the GPU's management engine interface, which can wake the device.
