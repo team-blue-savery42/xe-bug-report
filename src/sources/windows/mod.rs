@@ -59,11 +59,13 @@ fn tool(rel_path: &str, argv: &[&str], why: &'static str) -> Source {
 }
 
 /// The Level Zero rows, as on Linux: the enumeration of drivers, devices and Sysman state, and the
-/// metrics check, each in a child process of this executable, in the Level Zero guard group.
-fn level_zero_rows() -> [Source; 2] {
-    use crate::sources::level_zero::{GROUP, info, metrics};
+/// metrics check and the compile check, each in a child process of this executable, in the Level
+/// Zero guard group.
+fn level_zero_rows() -> [Source; 3] {
+    use crate::sources::level_zero::{GROUP, build, info, metrics};
     const INFO: &str = "tools/level-zero.txt";
     const METRICS: &str = "tools/level-zero-metrics.txt";
+    const BUILD: &str = "tools/level-zero-build.txt";
     [
         Source::builtin(
             INFO,
@@ -81,6 +83,9 @@ fn level_zero_rows() -> [Source; 2] {
         )
         .timeout(metrics::SOURCE_TIMEOUT)
         .group(GROUP),
+        Source::builtin(BUILD, Box::new(|_reader| build::level_zero_build(BUILD)), Profile::Default, "Whether the graphics compiler builds a small kernel for each device: build log, time and native binary size")
+            .timeout(build::SOURCE_TIMEOUT)
+            .group(GROUP),
     ]
 }
 

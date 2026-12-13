@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! The Level Zero views that run in a child process on Linux and Windows: the enumeration of
-//! drivers, devices and Sysman state ([`info`]) and the metrics check ([`metrics`]), how they run
-//! as sources ([`ChildSource`]), and what they share with the Linux `--probe` fill: result names
-//! and how a child ended.
+//! drivers, devices and Sysman state ([`info`]), the metrics check ([`metrics`]) and the compile
+//! check ([`build`]), how they run as sources ([`ChildSource`]), and what they share with the Linux
+//! `--probe` fill: result names and how a child ended.
 
 use std::time::Duration;
 
@@ -14,6 +14,7 @@ use crate::units::Bytes;
 
 use info::{InfoReport, parse_report};
 
+pub mod build;
 pub mod info;
 pub mod metrics;
 
@@ -21,7 +22,7 @@ pub mod metrics;
 /// the same state.
 pub const GROUP: &str = "level-zero";
 
-/// The `ZE_RESULT_*` name of a code, for the codes a probe can meet.
+/// The `ZE_RESULT_*` name of a code, for the codes the children can meet.
 #[must_use]
 pub fn result_name(code: ZeResult) -> Option<&'static str> {
     Some(match code {
@@ -30,6 +31,8 @@ pub fn result_name(code: ZeResult) -> Option<&'static str> {
         0x7000_0001 => "ZE_RESULT_ERROR_DEVICE_LOST",
         0x7000_0002 => "ZE_RESULT_ERROR_OUT_OF_HOST_MEMORY",
         0x7000_0003 => "ZE_RESULT_ERROR_OUT_OF_DEVICE_MEMORY",
+        0x7000_0004 => "ZE_RESULT_ERROR_MODULE_BUILD_FAILURE",
+        0x7000_0005 => "ZE_RESULT_ERROR_MODULE_LINK_FAILURE",
         0x7000_0006 => "ZE_RESULT_ERROR_DEVICE_REQUIRES_RESET",
         0x7000_0007 => "ZE_RESULT_ERROR_DEVICE_IN_LOW_POWER_STATE",
         0x7001_0000 => "ZE_RESULT_ERROR_INSUFFICIENT_PERMISSIONS",
@@ -48,6 +51,8 @@ pub fn result_name(code: ZeResult) -> Option<&'static str> {
         0x7800_000b => "ZE_RESULT_ERROR_INVALID_SYNCHRONIZATION_OBJECT",
         0x7800_000c => "ZE_RESULT_ERROR_INVALID_ENUMERATION",
         0x7800_000d => "ZE_RESULT_ERROR_UNSUPPORTED_ENUMERATION",
+        0x7800_000f => "ZE_RESULT_ERROR_INVALID_NATIVE_BINARY",
+        0x7800_0011 => "ZE_RESULT_ERROR_INVALID_KERNEL_NAME",
         0x7800_0020 => "ZE_RESULT_ERROR_SURVIVABILITY_MODE_DETECTED",
         0x7fff_fffe => "ZE_RESULT_ERROR_UNKNOWN",
         _ => return None,

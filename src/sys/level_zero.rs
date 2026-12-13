@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! A minimal, safe binding of the Level Zero loader (`libze_loader.so.1` on Linux, `ze_loader.dll`
-//! on Windows), loaded at run time, for the liveness probe (Linux), the read-only enumeration and
-//! the metrics check. Struct layouts, `stype` values
+//! on Windows), loaded at run time, for the liveness probe (Linux), the read-only enumeration, the
+//! metrics check and the compile check. Struct layouts, `stype` values
 //! and signatures follow `level_zero/ze_api.h` and `level_zero/zes_api.h` (Level Zero 1.x); every
 //! descriptor is passed with `pNext = NULL`, except the IP version extension chained to the device
 //! properties.
@@ -17,6 +17,7 @@ use std::ffi::{CStr, c_char, c_void};
 use super::dynlib;
 
 pub mod metrics;
+pub mod module;
 
 /// `ze_result_t`.
 pub type ZeResult = u32;
@@ -164,6 +165,7 @@ pub struct LevelZero {
     functions: Functions,
     queries: Queries,
     metrics: metrics::MetricFunctions,
+    modules: module::ModuleFunctions,
     /// The file the loader was loaded from, when the system says.
     file: Option<String>,
 }
@@ -244,9 +246,11 @@ impl LevelZero {
         let queries = unsafe { Queries::resolve(library) };
         // SAFETY: as above, for the `zet_api.h` entry points.
         let metrics = unsafe { metrics::MetricFunctions::resolve(library) };
+        // SAFETY: as above, for the module and kernel entry points of `ze_api.h`.
+        let modules = unsafe { module::ModuleFunctions::resolve(library) };
         // SAFETY: `library` is live and `zeInit` lies in it.
         let file = unsafe { dynlib::file(library, functions.init as *mut c_void) };
-        Ok(Self { functions, queries, metrics, file })
+        Ok(Self { functions, queries, metrics, modules, file })
     }
 
     /// The file the loader was loaded from, when the system says.

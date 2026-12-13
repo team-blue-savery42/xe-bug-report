@@ -103,6 +103,7 @@ fn covers_the_golden_paths_in_order() {
             "packages/intel-logs.txt",
             "tools/level-zero.txt",
             "tools/level-zero-metrics.txt",
+            "tools/level-zero-build.txt",
             "tools/opencl.txt",
             "tools/vulkaninfo.txt",
             "tools/sycl-ls.txt",
@@ -187,6 +188,7 @@ fn the_level_zero_children_run_in_their_own_guard_group() {
     for (rel, timeout) in [
         ("tools/level-zero.txt", crate::sources::level_zero::info::SOURCE_TIMEOUT),
         ("tools/level-zero-metrics.txt", crate::sources::level_zero::metrics::SOURCE_TIMEOUT),
+        ("tools/level-zero-build.txt", crate::sources::level_zero::build::SOURCE_TIMEOUT),
     ] {
         let s = row(&sources, rel);
         assert!(matches!(s.spec, Spec::Builtin(_)), "{rel}");

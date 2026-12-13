@@ -131,7 +131,8 @@ with Windows):
 Related Intel projects:
 
 - [Level Zero loader](https://github.com/oneapi-src/level-zero): needed by
-  `xpu-smi`, `tools/level-zero.txt`, `tools/level-zero-metrics.txt` and `--probe`.
+  `xpu-smi`, `tools/level-zero.txt`, `tools/level-zero-metrics.txt`, `tools/level-zero-build.txt`
+  and `--probe`.
 - [Metrics Discovery](https://github.com/intel/metrics-discovery) and
   [Metrics Library](https://github.com/intel/metrics-library): what `tools/level-zero-metrics.txt`
   checks; the compute runtime loads them for GPU metrics.
@@ -501,6 +502,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | full | device_access | `tools/vpl-inspect-caps.txt` | Decoder, encoder and VPP capabilities of each VPL implementation. |
 | default | device_access | `tools/level-zero.txt` | Level Zero drivers, devices, IP versions and Sysman state; the loader's driver search log. |
 | default | device_access | `tools/level-zero-metrics.txt` | Level Zero metric groups, and whether a metric streamer and a query pool open; the runtime's metrics log. |
+| default | device_access | `tools/level-zero-build.txt` | Whether the graphics compiler builds a small kernel for each device: build log, time and native binary size. |
 | default | device_access | `tools/vulkaninfo.txt` | Vulkan loader, drivers and devices. |
 | default | device_access | `tools/eglinfo.txt` | EGL and OpenGL renderer and driver version per platform. |
 | default | device_access | `tools/sycl-ls.txt` | SYCL platforms and devices. |
@@ -738,6 +740,14 @@ Notes on the Linux table:
   `zeInit` itself fails with `ZE_RESULT_ERROR_DEPENDENCY_UNAVAILABLE` in a process that sets
   `ZET_ENABLE_METRICS=1`, and a `hint:` line says that too. The runtime's metrics log
   (`NEOReadDebugKeys=1`, `PrintL0MetricLogs=7`, debug level) is kept under `[runtime log]`.
+- `tools/level-zero-build.txt` checks that the graphics compiler works, which the version lists
+  cannot show. A child process (killed after 30 seconds, in the guard group of the enumeration)
+  builds a small SPIR-V kernel (`src/sources/probe_kernel.cl`) for each device with
+  `zeModuleCreate` and creates the kernel from the module; nothing runs on the device. It runs
+  with the compute runtime's compiler cache off (`NEO_CACHE_PERSISTENT=0`), since a cached module
+  is loaded without running the compiler. One `result:` line per device gives the build time and
+  the size of the native binary, or the first call that failed with the first line of the build
+  log; the whole build log follows under the device.
 - `system/drm-clients.txt` lists the processes that hold a DRM device node open and the `drm-*`
   usage lines of each (memory per region, engine time). Without root only the caller's own processes
   can be listed, and the source is then `truncated` with `needs root`. Every read goes through the
@@ -843,6 +853,7 @@ Notes on the Linux table:
 | default | - | `packages/intel-logs.txt` | Intel driver and software installer logs, listed but not copied |
 | default | - | `tools/level-zero.txt` | Level Zero drivers, devices, IP versions and Sysman state; the loader's driver search log |
 | default | - | `tools/level-zero-metrics.txt` | Level Zero metric groups, and whether a metric streamer and a query pool open; the runtime's metrics log |
+| default | - | `tools/level-zero-build.txt` | Whether the graphics compiler builds a small kernel for each device: build log, time and native binary size |
 | default | - | `tools/opencl.txt` | OpenCL platforms and devices as the ICD loader reports them, where clinfo does not exist |
 | default | - | `tools/vulkaninfo.txt` | Vulkan loader, drivers and devices |
 | default | - | `tools/sycl-ls.txt` | SYCL platforms and devices |
@@ -918,7 +929,8 @@ Notes on the Windows table:
 - `dumps/wer-kernel-reports.txt` keeps the report parameters (event type, bugcheck and live kernel
   event codes, module and driver) of the newest kernel reports and drops user-interface text, loaded
   module lists, application paths and the machine name; dumps are never copied.
-- `tools/level-zero.txt` and `tools/level-zero-metrics.txt` are the Linux views of the same names
+- `tools/level-zero.txt`, `tools/level-zero-metrics.txt` and `tools/level-zero-build.txt` are the
+  Linux views of the same names
   (see the Linux notes), in a guard group of their own. The loader is `ze_loader.dll`, which the
   graphics driver installs in System32; it is loaded from the application directory and System32
   only, never from the current directory or PATH. The `file:` line under `[loader]` says which file
@@ -951,7 +963,7 @@ and the manifest `gate` entry use these five names:
 | Gate | Needs (exact text) | Covers |
 |---|---|---|
 | `kernel_log` | root, CAP_SYSLOG, membership of the 'adm' or 'systemd-journal' group, or sysctl kernel.dmesg_restrict=0 | `kernel/kmsg.txt`, `kernel/kmsg-prev-boot.txt`, `system/syslog` |
-| `device_access` | membership of the 'render' group, or root | the `xpu-smi` queries, `clinfo`, `vainfo`, `vpl-inspect`, `vulkaninfo`, `eglinfo`, `sycl-ls`, `intel_gpu_top`, the Level Zero enumeration (`tools/level-zero.txt`), the Level Zero metrics check (`tools/level-zero-metrics.txt`), the `--probe` fill |
+| `device_access` | membership of the 'render' group, or root | the `xpu-smi` queries, `clinfo`, `vainfo`, `vpl-inspect`, `vulkaninfo`, `eglinfo`, `sycl-ls`, `intel_gpu_top`, the Level Zero enumeration (`tools/level-zero.txt`), the Level Zero metrics check (`tools/level-zero-metrics.txt`), the Level Zero compile check (`tools/level-zero-build.txt`), the `--probe` fill |
 | `root` | root | debugfs, coredumps, the i915 error state, firmware crash logs, the `igsc` firmware versions, the SELinux audit log, the `--trace` recording, `drm-ras` counters, owner-only sysfs attributes, most `xe` module parameters, the `drm.debug` mask, DMI serial numbers, `iclg` crash logs, the detailed `xpu-smi discovery` (DMI tables), other users' DRM clients, and the environment, libraries and wait channels of another user's `--pid` process (the process's own user can read them too) |
 | `sys_admin` | root or CAP_SYS_ADMIN | PCI configuration space beyond the first 64 bytes: `lspci -vvv` link and AER detail, `lspci -xxxx`; `/proc/iomem` addresses |
 | `elevated` | an elevated (Administrator) prompt | Windows: `dumps/listings.txt`, `dumps/wer-kernel-reports.txt`, `system/power-requests.txt`, `system/bcdedit.txt`, the `--trace` recording |
@@ -1248,8 +1260,8 @@ A GPU problem often comes with a hung driver, and a hung read must not hang the 
   then says which call it was in. It ends without running the driver's exit handlers, which can hang
   on a wedged GPU. A child in uninterruptible sleep in the driver cannot be killed (see below); the
   collector stops waiting for it about 2 seconds after the kill. `tools/level-zero.txt` and
-  `tools/level-zero-metrics.txt` load the driver the same way, each in a child of its own that
-  submits nothing, killed after 15 and 20 seconds.
+  `tools/level-zero-metrics.txt` and `tools/level-zero-build.txt` load the driver the same way,
+  each in a child of its own that submits nothing, killed after 15, 20 and 30 seconds.
 - `--trace` waits for the recording before the collection. Each recorder call has a limit:
   `trace-cmd start`, `stop` and `reset` and `wpr -start` 60 seconds, `trace-cmd extract` and
   `wpr -stop` 3 minutes. While it records and stops, Ctrl+C (SIGINT and SIGTERM on Linux, Ctrl+C

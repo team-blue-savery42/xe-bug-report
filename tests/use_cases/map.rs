@@ -349,15 +349,24 @@ const COMPILER: Layer = Layer {
     name: "Graphics compiler (IGC)",
     projects: &[IGC],
     checks: PerPlatform {
-        linux: &["ldconfig -N -v 2>/dev/null | grep -E 'libigc|libigdfcl'"],
+        linux: &[
+            "ocloc compile -file kernel.cl -device <device id> -out_dir out",
+            "ldconfig -N -v 2>/dev/null | grep -E 'libigc|libigdfcl'",
+        ],
         windows: &[
+            "ocloc compile -file kernel.cl -device <device id> -out_dir out",
             "Get-ChildItem $env:SystemRoot\\System32\\DriverStore\\FileRepository\\iigd*\\igc64.dll | \
              ForEach-Object VersionInfo",
         ],
     },
     entries: PerPlatform {
-        linux: &["system/gpu-runtime.txt", "system/ldconfig.txt", PACKAGE_LISTS],
-        windows: &["packages/umd-versions.txt", "tools/ocloc-version.txt"],
+        linux: &[
+            "tools/level-zero-build.txt",
+            "system/gpu-runtime.txt",
+            "system/ldconfig.txt",
+            PACKAGE_LISTS,
+        ],
+        windows: &["tools/level-zero-build.txt", "packages/umd-versions.txt", "tools/ocloc-version.txt"],
     },
 };
 
