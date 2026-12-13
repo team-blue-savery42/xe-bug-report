@@ -998,6 +998,17 @@ fn tool_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
             Profile::Default,
             "SYCL platforms and devices.",
         ));
+        out.push(
+            builtin(
+                "tools/sycl-ls-trace.txt",
+                |_| crate::sources::sycl::sycl_ls_trace("tools/sycl-ls-trace.txt"),
+                Profile::Default,
+                "sycl-ls with SYCL_UR_TRACE=1: how Unified Runtime discovered its adapters and devices, and why one is missing.",
+            )
+            .gate(Gate::DeviceAccess)
+            .timeout(crate::sources::sycl::TIMEOUT)
+            .group(TOOL_GROUP),
+        );
     }
     if tools.intel_gpu_top {
         out.push(tool_source(

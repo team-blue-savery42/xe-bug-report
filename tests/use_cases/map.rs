@@ -420,15 +420,19 @@ const OPENCL_LOADER: Layer = Layer {
 const SYCL_RUNTIME: Layer = Layer {
     name: "SYCL runtime and Unified Runtime",
     projects: &[DPCPP],
-    checks: PerPlatform { linux: &["sycl-ls --verbose", "icpx --version"], windows: &["sycl-ls --verbose"] },
+    checks: PerPlatform {
+        linux: &["sycl-ls --verbose", "SYCL_UR_TRACE=1 sycl-ls", "icpx --version"],
+        windows: &["sycl-ls --verbose", "$env:SYCL_UR_TRACE = 1; sycl-ls"],
+    },
     entries: PerPlatform {
         linux: &[
             "tools/sycl-ls.txt",
+            "tools/sycl-ls-trace.txt",
             "tools/icpx-version.txt",
             "system/ldconfig.txt",
             "system/gpu-runtime.txt",
         ],
-        windows: &["tools/sycl-ls.txt"],
+        windows: &["tools/sycl-ls.txt", "tools/sycl-ls-trace.txt"],
     },
 };
 

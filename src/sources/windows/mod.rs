@@ -535,6 +535,16 @@ DeviceName,DriverVersion,DriverDate,InfName,DeviceID,Manufacturer,IsSigned,Signe
     }
     if tools.sycl_ls {
         sources.push(tool("tools/sycl-ls.txt", &["sycl-ls"], "SYCL platforms and devices"));
+        sources.push(
+            Source::builtin(
+                "tools/sycl-ls-trace.txt",
+                Box::new(|_reader| crate::sources::sycl::sycl_ls_trace("tools/sycl-ls-trace.txt")),
+                Profile::Default,
+                "sycl-ls with SYCL_UR_TRACE=1: how Unified Runtime discovered its adapters and devices, and why one is missing",
+            )
+            .timeout(crate::sources::sycl::TIMEOUT)
+            .group(TOOL_GROUP),
+        );
     }
     if tools.ocloc {
         sources.push(ocloc_row());
