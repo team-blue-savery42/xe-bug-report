@@ -945,6 +945,18 @@ fn tool_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
         .timeout(level_zero::metrics::SOURCE_TIMEOUT)
         .group(level_zero::GROUP),
     );
+    out.push(
+        builtin(
+            "tools/level-zero-build.txt",
+            |_| level_zero::build::level_zero_build("tools/level-zero-build.txt"),
+            Profile::Default,
+            "Whether the graphics compiler builds a small kernel for each device: build log, time and native binary size.",
+        )
+        .gate(Gate::DeviceAccess)
+        .available(system::any_render_node_accessible)
+        .timeout(level_zero::build::SOURCE_TIMEOUT)
+        .group(level_zero::GROUP),
+    );
     if tools.vulkaninfo {
         out.push(tool_source(
             "tools/vulkaninfo.txt",
