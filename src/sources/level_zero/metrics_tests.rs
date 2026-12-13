@@ -11,6 +11,10 @@ use std::path::Path;
 use std::time::Instant;
 
 use super::*;
+use crate::bundle::source::Status;
+use crate::procio::ChildOutcome;
+use crate::sources::level_zero::child_end;
+use crate::sources::level_zero::info::parse_report;
 
 const LOG_MD_LOADED: &str =
     "L0Metrics[D][@fn:loadMetricsDiscovery,ln:132]: loaded libigdmd.so.1 exported functions\n";

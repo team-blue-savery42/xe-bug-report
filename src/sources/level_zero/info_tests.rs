@@ -10,6 +10,9 @@ use std::path::Path;
 use std::time::Instant;
 
 use super::*;
+use crate::bundle::source::Status;
+use crate::procio::ChildOutcome;
+use crate::sources::level_zero::child_end;
 
 /// What the child printed on a B70 workstation, interleaved with loader log lines.
 const B70: &str = "loader\tok\n\
