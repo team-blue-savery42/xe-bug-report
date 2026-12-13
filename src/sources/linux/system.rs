@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::bundle::source::{Gate, Produced, ReadOutcome, ReadResult, Reader};
 use crate::bundle::summary::Privilege;
-use crate::procio::find_in_path;
+use crate::procio::{ChildOutcome, find_in_path, run_child};
 use crate::sys::unix::{can_read_write, euid};
 use crate::units::Bytes;
 
@@ -38,6 +38,10 @@ const STATUS_MAX: Bytes = Bytes::kib(64);
 const ACCOUNTS_MAX: Bytes = Bytes::kib(512);
 /// The most firmware files listed per directory.
 const FIRMWARE_LISTING_MAX: usize = 5000;
+/// Wall-clock limit of one `modinfo -F firmware`.
+const MODINFO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// Largest `modinfo -F firmware` output kept.
+const MODINFO_MAX: Bytes = Bytes::kib(64);
 
 /// The public DMI fields; the serial numbers and the UUID are separate, gated sources.
 pub const DMI_PUBLIC_FIELDS: &[&str] = &[
@@ -549,11 +553,95 @@ pub fn dev_dri_builtin(reader: &dyn Reader, rel_path: &str) -> Vec<Produced> {
     vec![collected(rel_path, text, "")]
 }
 
-/// The GPU firmware blobs installed on the host: the relative path and size of every regular file
-/// below the xe and i915 firmware directories, at most 5000 per directory. Symlinks are listed
-/// under their own names (alias names are what the driver requests) and never entered.
-pub fn firmware_builtin(rel_path: &str) -> Vec<Produced> {
-    let mut text = String::new();
+/// The suffixes the kernel's firmware loader tries after a requested name: the name itself, then
+/// the zstd and xz compressed files.
+pub const FIRMWARE_SUFFIXES: &[&str] = &["", ".zst", ".xz"];
+/// Largest number of missing blobs listed per module.
+const MISSING_FIRMWARE_MAX: usize = 50;
+
+/// The directories the kernel's firmware loader searches, in its order: the `firmware_class.path`
+/// parameter when set, `/lib/firmware/updates/<release>`, `/lib/firmware/updates`,
+/// `/lib/firmware/<release>` and `/lib/firmware`.
+#[must_use]
+pub fn firmware_search_path(custom: Option<&str>, release: &str) -> Vec<PathBuf> {
+    let custom = custom.map(str::trim).filter(|path| !path.is_empty()).map(PathBuf::from);
+    let release = Some(release.trim()).filter(|r| !r.is_empty());
+    let mut dirs: Vec<PathBuf> = custom.into_iter().collect();
+    if let Some(release) = release {
+        dirs.push(Path::new("/lib/firmware/updates").join(release));
+    }
+    dirs.push(PathBuf::from("/lib/firmware/updates"));
+    if let Some(release) = release {
+        dirs.push(Path::new("/lib/firmware").join(release));
+    }
+    dirs.push(PathBuf::from("/lib/firmware"));
+    dirs
+}
+
+/// The section on the firmware one module requests: `modinfo -F firmware` output (or why there is
+/// none), each name checked with `found`, and the names not found.
+#[must_use]
+pub fn requested_firmware(
+    module: &str,
+    requested: Result<&str, &str>,
+    found: impl Fn(&str) -> bool,
+) -> String {
+    let names: Vec<&str> = match requested {
+        Ok(output) => output.lines().map(str::trim).filter(|line| !line.is_empty()).collect(),
+        Err(reason) => return format!("  {module}: not known ({reason})\n"),
+    };
+    if names.is_empty() {
+        return format!("  {module}: requests no firmware, or the module is not installed\n");
+    }
+    let missing: Vec<&str> = names.iter().copied().filter(|name| !found(name)).collect();
+    let mut text = format!("  {module}: {} requested, {} found", names.len(), names.len() - missing.len());
+    if missing.is_empty() {
+        text.push('\n');
+        return text;
+    }
+    text.push_str("; missing:\n");
+    for name in missing.iter().take(MISSING_FIRMWARE_MAX) {
+        let _ = writeln!(text, "    {name}");
+    }
+    if missing.len() > MISSING_FIRMWARE_MAX {
+        let _ = writeln!(text, "    ({} more)", missing.len() - MISSING_FIRMWARE_MAX);
+    }
+    text
+}
+
+/// Whether the loader would find firmware `name` in one of `dirs`, under any of its suffixes.
+fn firmware_found(dirs: &[PathBuf], name: &str) -> bool {
+    dirs.iter()
+        .any(|dir| FIRMWARE_SUFFIXES.iter().any(|suffix| dir.join(format!("{name}{suffix}")).is_file()))
+}
+
+/// The GPU firmware the xe and i915 modules request and whether the loader finds each one, from
+/// `modinfo -F firmware` run with `modinfo` and `search` (see [`firmware_search_path`]); then the
+/// blobs installed: the relative path and size of every regular file below the xe and i915
+/// firmware directories, at most 5000 per directory. Symlinks are listed under their own names
+/// (alias names are what the driver requests) and never entered.
+#[must_use]
+pub fn firmware_builtin(rel_path: &str, modinfo: &str, search: &[PathBuf]) -> Vec<Produced> {
+    let shown: Vec<String> = search.iter().map(|dir| dir.display().to_string()).collect();
+    let mut text = format!(
+        "Firmware the drivers request (modinfo -F firmware), looked up as the kernel does in {}, with \
+         the suffixes .zst and .xz:\n",
+        shown.join(", ")
+    );
+    for module in ["xe", "i915"] {
+        let argv = [modinfo.to_owned(), "-F".to_owned(), "firmware".to_owned(), module.to_owned()];
+        let result = run_child(&argv, MODINFO_TIMEOUT, MODINFO_MAX);
+        let output = String::from_utf8_lossy(&result.output);
+        let requested = match result.outcome {
+            ChildOutcome::Exited(0) => Ok(output.as_ref()),
+            ChildOutcome::Exited(_) => Err("modinfo failed"),
+            ChildOutcome::NotFound => Err("modinfo is not installed"),
+            ChildOutcome::TimedOut => Err("modinfo did not finish"),
+            ChildOutcome::SpawnFailed(_) => Err("modinfo did not start"),
+        };
+        text.push_str(&requested_firmware(module, requested, |name| firmware_found(search, name)));
+    }
+    text.push('\n');
     for dir in ["/lib/firmware/xe", "/lib/firmware/i915"] {
         let lines = list_firmware(Path::new(dir), FIRMWARE_LISTING_MAX);
         let _ = writeln!(text, "{dir}:{}", if lines.is_empty() { " (none)" } else { "" });

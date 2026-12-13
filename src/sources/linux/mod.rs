@@ -484,9 +484,15 @@ fn kernel_sources(options: &SourceOptions) -> Vec<Source> {
     ));
     out.push(builtin(
         "kernel/firmware.txt",
-        |_| system::firmware_builtin("kernel/firmware.txt"),
+        |reader| {
+            let custom = probes::read_value(reader, Path::new("/sys/module/firmware_class/parameters/path"));
+            let release =
+                probes::read_value(reader, Path::new("/proc/sys/kernel/osrelease")).unwrap_or_default();
+            let search = system::firmware_search_path(custom.as_deref(), &release);
+            system::firmware_builtin("kernel/firmware.txt", &sbin_tool("modinfo"), &search)
+        },
         Profile::Default,
-        "GPU firmware blobs installed on the host.",
+        "GPU firmware the drivers request and whether each is installed; the firmware blobs installed.",
     ));
     out.push(
         Source::tree(

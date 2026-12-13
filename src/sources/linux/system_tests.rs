@@ -320,3 +320,55 @@ fn the_virtual_functions_of_a_physical_function_are_listed_in_numeric_order() {
     let links = links_builtin("devices/x/links.txt", &root.to_string_lossy());
     assert!(String::from_utf8_lossy(&links[0].data).contains("virtfn1: 0000:03:00.1, driver xe\n"));
 }
+
+#[test]
+fn firmware_is_searched_in_the_kernel_loader_order() {
+    let dirs = firmware_search_path(Some("/opt/fw\n"), "7.3.5\n");
+    let shown: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
+    assert_eq!(
+        shown,
+        [
+            "/opt/fw",
+            "/lib/firmware/updates/7.3.5",
+            "/lib/firmware/updates",
+            "/lib/firmware/7.3.5",
+            "/lib/firmware"
+        ]
+    );
+    let dirs = firmware_search_path(Some(""), "");
+    let shown: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
+    assert_eq!(shown, ["/lib/firmware/updates", "/lib/firmware"]);
+}
+
+#[test]
+fn requested_firmware_lists_what_the_loader_would_not_find() {
+    let requested = "xe/bmg_guc_70.bin\nxe/bmg_huc.bin\nxe/lnl_guc_70.bin\n";
+    let text = requested_firmware("xe", Ok(requested), |name| name.starts_with("xe/bmg"));
+    assert_eq!(text, "  xe: 3 requested, 2 found; missing:\n    xe/lnl_guc_70.bin\n");
+    assert_eq!(requested_firmware("xe", Ok(requested), |_| true), "  xe: 3 requested, 3 found\n");
+    assert_eq!(
+        requested_firmware("i915", Ok(""), |_| true),
+        "  i915: requests no firmware, or the module is not installed\n"
+    );
+    assert_eq!(
+        requested_firmware("xe", Err("modinfo failed"), |_| true),
+        "  xe: not known (modinfo failed)\n"
+    );
+    let many = (0..60).map(|i| format!("xe/{i}.bin\n")).collect::<Vec<_>>().concat();
+    let text = requested_firmware("xe", Ok(&many), |_| false);
+    assert!(text.starts_with("  xe: 60 requested, 0 found; missing:\n"), "{text}");
+    assert!(text.ends_with("    xe/49.bin\n    (10 more)\n"), "{text}");
+}
+
+#[test]
+fn a_compressed_blob_or_one_in_a_later_directory_is_found() {
+    let first = PrivateTempDir::create("xe-bug-report-test-").unwrap();
+    let second = PrivateTempDir::create("xe-bug-report-test-").unwrap();
+    fs::create_dir_all(second.path().join("xe")).unwrap();
+    fs::write(second.path().join("xe/bmg_guc_70.bin.zst"), b"x").unwrap();
+    fs::create_dir_all(second.path().join("xe/bmg_huc.bin")).unwrap();
+    let dirs = [first.path().to_path_buf(), second.path().to_path_buf()];
+    assert!(firmware_found(&dirs, "xe/bmg_guc_70.bin"));
+    assert!(!firmware_found(&dirs, "xe/bmg_huc.bin"), "a directory is not a blob");
+    assert!(!firmware_found(&dirs, "xe/lnl_guc_70.bin"));
+}
