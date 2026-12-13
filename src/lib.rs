@@ -11,6 +11,7 @@ pub mod bundle;
 pub mod cli;
 pub mod config;
 pub mod diag;
+pub mod diff;
 pub mod error;
 pub mod guard;
 pub mod pci;

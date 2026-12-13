@@ -207,6 +207,9 @@ xe-bug-report --xpu-smi /opt/intel/bin/xpu-smi --json
 
 # Record the GPU tracepoints for 60 seconds while a hang is reproduced, then collect (Linux).
 sudo xe-bug-report --trace 60
+
+# What changed between a bundle from before an update and one from after it.
+xe-bug-report diff before.zip after.zip
 ```
 
 Windows, from an elevated prompt, with the last 24 hours of events:
@@ -220,6 +223,31 @@ Windows, recording a GPU trace for 60 seconds while a hang or TDR is reproduced:
 ```text
 xe-bug-report.exe --trace 60
 ```
+
+`xe-bug-report diff <a.zip> <b.zip>` compares two bundles and prints what changed from `a` to `b`,
+section by section, leaving out sections without a change:
+
+- `bundle`: the xe-bug-report version, operating system, profile, devices and `xpu-smi` version of
+  the manifests.
+- `kernel`: the release and version (`system/uname.txt`), the words of the command line, the
+  `filename`, `version`, `vermagic` and `srcversion` of the `xe` and `i915` modules, and the
+  modprobe configuration.
+- `module parameters`: each file of `kernel/xe-parameters/` and `kernel/i915-parameters/`. When
+  either bundle has the directory only in part (without root), only the files both have are
+  compared, and the section says so.
+- `firmware`, `GPU runtime` and `operating system`: the lines of `kernel/firmware.txt`,
+  `system/igsc.txt`, `system/gpu-runtime.txt`, `system/icd.txt`, `system/os-release` and, on Windows,
+  `packages/umd-versions.txt`, `system/wmi-display-drivers.txt` and `system/os.txt`.
+- `packages`: the version of each package of the package list.
+- `environment`: the variables of `system/env.txt`.
+- `check results`: the result lines of `results.txt`, matched with their measurements (times, sizes,
+  percentages, process ids) masked, so a build that took 7 ms instead of 6 ms is not a change. The
+  timeline and the activity sample differ in every pair of bundles and are not compared.
+- `sources`: the sources whose status changed (`skipped -> collected`) or that only one bundle has;
+  a directory one bundle recorded as one source and the other as files below it is one line.
+
+A section lists at most 40 changes per entry. Nothing is written; reading a file that is not a zip,
+or a zip without `manifest.json`, is an error (exit code 1).
 
 Details of the options:
 
@@ -407,8 +435,8 @@ collect.
 
 | Code | Meaning |
 |---|---|
-| 0 | The archive was written, whatever was skipped. Also `--list`, `--help`, `--version`. |
-| 1 | Invalid arguments, a `--device` that is not present, a `--pid` that is not running, an `--attach` path that does not exist, an output file that already exists or cannot be created, or a write failure. Nothing was written. |
+| 0 | The archive was written, whatever was skipped. Also `--list`, `--help`, `--version`, and a `diff` that read both bundles, whether they differ or not. |
+| 1 | Invalid arguments, a `--device` that is not present, a `--pid` that is not running, an `--attach` path that does not exist, an output file that already exists or cannot be created, or a write failure. Nothing was written. For `diff`: a bundle that cannot be read. |
 | 124 | The backstop fired: the collection did not finish 60 seconds after the `--timeout` deadline. No archive is left behind. |
 
 ## Use cases
