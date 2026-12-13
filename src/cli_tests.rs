@@ -380,3 +380,25 @@ fn an_attachment_that_cannot_be_found_is_named() {
     .unwrap_err();
     assert_eq!(error.to_string(), "cannot attach gone.spv: No such file or directory");
 }
+
+#[test]
+fn diff_takes_two_bundles_and_leaves_other_commands_alone() {
+    let parse = |args: &[&str]| parse_diff(std::iter::once("xe-bug-report").chain(args.iter().copied()));
+    assert_eq!(
+        parse(&["diff", "a.zip", "b.zip"]),
+        Some(Ok((PathBuf::from("a.zip"), PathBuf::from("b.zip"))))
+    );
+    assert!(
+        matches!(parse(&["diff", "--help"]), Some(Err(CliExit::Help(text))) if text.starts_with("Usage: xe-bug-report diff"))
+    );
+    for bad in [
+        &["diff"][..],
+        &["diff", "a.zip"],
+        &["diff", "a.zip", "b.zip", "c.zip"],
+        &["diff", "--json", "b.zip"],
+    ] {
+        assert!(matches!(parse(bad), Some(Err(CliExit::Usage { .. }))), "{bad:?}");
+    }
+    assert_eq!(parse(&["--output", "diff"]), None);
+    assert_eq!(parse(&[]), None);
+}

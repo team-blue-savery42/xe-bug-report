@@ -33,6 +33,41 @@ pub const MAX_SINCE_MINUTES: u64 = 365 * 24 * 60;
 /// What a caller prints after a plain-text usage error.
 pub const USAGE_HINT: &str = "Run with --help for more information.";
 
+/// The word that starts a comparison of two bundles: `xe-bug-report diff <a.zip> <b.zip>`.
+pub const DIFF_COMMAND: &str = "diff";
+
+/// The usage of the comparison.
+const DIFF_USAGE: &str = "Usage: xe-bug-report diff <a.zip> <b.zip>\n\n\
+Compare two bundles: the kernel and its command line, the driver modules and their parameters, the\n\
+firmware, the GPU runtime, the packages, the operating system, the GPU environment variables, the\n\
+check results, and the entries only one bundle has.\n";
+
+/// The two bundles of `xe-bug-report diff <a.zip> <b.zip>`; None when the first argument is not
+/// [`DIFF_COMMAND`]. `--help` gives the usage.
+pub fn parse_diff<I, T>(argv: I) -> Option<Result<(PathBuf, PathBuf), CliExit>>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString>,
+{
+    let argv: Vec<OsString> = argv.into_iter().map(Into::into).collect();
+    if argv.get(1).is_none_or(|word| word != DIFF_COMMAND) {
+        return None;
+    }
+    let rest = &argv[2..];
+    if rest.iter().any(|a| a == "--help" || a == "-h") {
+        return Some(Err(CliExit::Help(DIFF_USAGE.to_owned())));
+    }
+    Some(match rest {
+        [a, b] if !a.is_empty() && !b.is_empty() && !a.to_string_lossy().starts_with('-') => {
+            Ok((PathBuf::from(a), PathBuf::from(b)))
+        }
+        _ => Err(CliExit::Usage {
+            message: "diff takes two bundle files: diff <a.zip> <b.zip>".to_owned(),
+            json: false,
+        }),
+    })
+}
+
 /// The parsed arguments of a collection or `--list` run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Args {
@@ -108,6 +143,7 @@ fn command() -> Command {
             "xe-bug-report [--output <file>] [--device <bdf,...>] [--minimal | --full] [--samples <n>]\n       \
              [--since <duration>] [--no-redact] [--list] [--json] [--xpu-smi <path>] [--timeout <seconds>]\n       \
              [--pid <pid,...>] [--probe] [--attach <path>]... [--trace <seconds>] [--verbose]\n       \
+             xe-bug-report diff <a.zip> <b.zip>\n       \
              xe-bug-report --version | -v\n       \
              xe-bug-report --help | -h",
         )

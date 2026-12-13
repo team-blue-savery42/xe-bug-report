@@ -247,6 +247,26 @@ fn start_backstop(deadline: Instant, output: Option<PathBuf>) {
 
 /// Runs the tool and returns its exit code.
 fn real_main() -> i32 {
+    if let Some(parsed) = cli::parse_diff(std::env::args_os()) {
+        return match parsed {
+            Ok((a, b)) => match xe_bug_report::diff::diff_paths(&a, &b) {
+                Ok(report) => {
+                    out(&report);
+                    0
+                }
+                Err(message) => fail(false, &message),
+            },
+            Err(CliExit::Help(text)) => {
+                out(&text);
+                0
+            }
+            Err(CliExit::Usage { message, .. } | CliExit::Version(message)) => {
+                let code = fail(false, &message);
+                err(&format!("{USAGE_HINT}\n"));
+                code
+            }
+        };
+    }
     let args = match cli::parse_args(std::env::args_os()) {
         Ok(args) => args,
         Err(CliExit::Help(text)) => {
