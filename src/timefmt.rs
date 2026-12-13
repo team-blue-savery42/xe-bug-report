@@ -40,6 +40,40 @@ pub fn utc_iso8601(t: SystemTime) -> String {
     clamped(t).format(&format).unwrap_or_default()
 }
 
+/// `since_epoch` as an instant (the epoch plus it, saturating).
+#[must_use]
+pub fn from_epoch(since_epoch: std::time::Duration) -> SystemTime {
+    UNIX_EPOCH.checked_add(since_epoch).unwrap_or(UNIX_EPOCH)
+}
+
+/// ISO-8601 UTC with microseconds, e.g. "2026-11-10T14:28:03.250000Z".
+#[must_use]
+pub fn utc_iso8601_micros(t: SystemTime) -> String {
+    let format = format_description!("[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:6]Z");
+    with_subseconds(t).format(&format).unwrap_or_default()
+}
+
+/// ISO-8601 UTC with milliseconds, e.g. "2026-11-10T14:28:03.250Z".
+#[must_use]
+pub fn utc_iso8601_millis(t: SystemTime) -> String {
+    let format = format_description!("[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z");
+    with_subseconds(t).format(&format).unwrap_or_default()
+}
+
+/// [`clamped`] keeping the fraction of a second (instants before the epoch lose it).
+fn with_subseconds(t: SystemTime) -> OffsetDateTime {
+    let nanos = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+    clamped(t).replace_nanosecond(nanos).unwrap_or_else(|_| clamped(t))
+}
+
+/// `+hh:mm` or `-hh:mm` for an offset east of UTC in seconds.
+#[must_use]
+pub fn utc_offset(secs: i64) -> String {
+    let sign = if secs < 0 { '-' } else { '+' };
+    let minutes = secs.unsigned_abs() / 60;
+    format!("{sign}{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
 /// Compact UTC for file names, e.g. "20261110T142803Z".
 pub fn utc_compact(t: SystemTime) -> String {
     let format = format_description!("[year][month][day]T[hour][minute][second]Z");

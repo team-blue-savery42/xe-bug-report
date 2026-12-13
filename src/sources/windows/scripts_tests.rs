@@ -12,6 +12,7 @@ const ALL: &[(&str, &str)] = &[
     ("MONITORS", MONITORS),
     ("ISOLATION", ISOLATION),
     ("PCIE_LINK", PCIE_LINK),
+    ("CLOCKS", CLOCKS),
 ];
 
 #[test]

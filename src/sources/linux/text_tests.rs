@@ -64,7 +64,8 @@ fn kmsg_timestamps() {
 #[test]
 fn journal_arguments() {
     let count = JOURNAL_MAX_LINES.to_string();
-    let tail = ["--no-pager", "-q", "-o", "short-monotonic"];
+    let tail =
+        ["--no-pager", "-q", "-o", "json", "--output-fields=MESSAGE,_SOURCE_MONOTONIC_TIMESTAMP,_BOOT_ID"];
     let expect =
         |head: &[&str]| -> Vec<String> { head.iter().chain(tail.iter()).map(|s| (*s).to_owned()).collect() };
     assert_eq!(journal_argv(None, false), expect(&["journalctl", "-k", "-b", "0", "-n", &count]));
@@ -427,4 +428,26 @@ fn account_files_and_id_lists() {
     assert_eq!(parse_id_list("4 24\t27 x 30"), [4, 24, 27, 30]);
     assert!(parse_id_list("").is_empty());
     assert_eq!(split_words("  a  b c "), ["a", "b", "c"]);
+}
+
+#[test]
+fn journal_records_render_with_both_clocks_and_boot_changes() {
+    let output = concat!(
+        "{\"__REALTIME_TIMESTAMP\":\"1794320883250017\",\"_BOOT_ID\":\"a\",",
+        "\"_SOURCE_MONOTONIC_TIMESTAMP\":\"12345678\",\"MESSAGE\":\"xe 0000:03:00.0: [drm] GT0: reset\"}\n",
+        "{\"__REALTIME_TIMESTAMP\":\"1794320900000000\",\"_BOOT_ID\":\"b\",",
+        "\"__MONOTONIC_TIMESTAMP\":\"5\",\"MESSAGE\":[104,105,255]}\n",
+        "-- cursor note --\n",
+        "{\"MESSAGE\":\"no times\"}\n",
+        "{\"broken",
+    );
+    assert_eq!(
+        String::from_utf8(render_journal_json(output.as_bytes())).unwrap(),
+        "[   12.345678] 2026-11-10T14:28:03.250Z xe 0000:03:00.0: [drm] GT0: reset\n\
+         -- next boot --\n\
+         [    0.000005] 2026-11-10T14:28:20.000Z hi\u{fffd}\n\
+         -- cursor note --\n\
+         [    0.000000] - no times\n"
+    );
+    assert_eq!(classify_journal(0, "{\"MESSAGE\":\"No such boot\"}\n"), JournalVerdict::Ok);
 }

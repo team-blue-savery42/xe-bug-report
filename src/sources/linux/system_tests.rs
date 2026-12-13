@@ -372,3 +372,26 @@ fn a_compressed_blob_or_one_in_a_later_directory_is_found() {
     assert!(!firmware_found(&dirs, "xe/bmg_huc.bin"), "a directory is not a blob");
     assert!(!firmware_found(&dirs, "xe/lnl_guc_70.bin"));
 }
+
+#[test]
+fn the_clocks_give_the_time_suspended() {
+    let clocks = crate::sys::unix::Clocks {
+        realtime: std::time::Duration::from_micros(1_794_320_883_250_017),
+        monotonic: std::time::Duration::from_secs(100),
+        boottime: std::time::Duration::from_millis(130_500),
+        utc_offset_secs: -18_000,
+    };
+    let text = clocks_text(&clocks, Some("2"));
+    for line in [
+        "realtime: 2026-11-10T14:28:03.250017Z\n",
+        "realtime seconds: 1794320883.250017\n",
+        "monotonic: 100.000000 s\n",
+        "boottime: 130.500000 s\n",
+        "suspended this boot: 30.500000 s\n",
+        "suspends this boot: 2\n",
+        "local offset: -05:00\n",
+    ] {
+        assert!(text.contains(line), "{line}: {text}");
+    }
+    assert!(clocks_text(&clocks, None).contains("suspends this boot: unknown\n"));
+}

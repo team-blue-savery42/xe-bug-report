@@ -64,38 +64,49 @@ fn run(
 
 const MIN30: Option<Duration> = Some(Duration::from_secs(30 * 60));
 
+/// One journal record as `journalctl -o json` prints it.
+const RECORD: &str = "{\"__CURSOR\":\"s=1\",\"__REALTIME_TIMESTAMP\":\"1794320883250017\",\
+\"__MONOTONIC_TIMESTAMP\":\"1000100\",\"_BOOT_ID\":\"b1\",\"_SOURCE_MONOTONIC_TIMESTAMP\":\"1000000\",\
+\"MESSAGE\":\"hello\"}\n";
+/// The record rendered.
+const RENDERED: &str = "[    1.000000] 2026-11-10T14:28:03.250Z hello\n";
+
 #[test]
 fn a_journal_with_lines_is_the_log() {
     let reader = FakeReader::sync(None);
-    let j = journal(ChildOutcome::Exited(0), "[    1.0] host kernel: hello\n");
+    let j = journal(ChildOutcome::Exited(0), RECORD);
     let out = run(&reader, Boot::Current, None, &j, &ring(KmsgStatus::Failed, ""));
     assert_eq!(out.status, Status::Collected);
-    assert_eq!(out.data, b"[    1.0] host kernel: hello\n");
-    assert_eq!(out.via, "journalctl -k -b 0 -n 200000 --no-pager -q -o short-monotonic");
+    assert_eq!(String::from_utf8(out.data).unwrap(), RENDERED);
+    assert_eq!(
+        out.via,
+        "journalctl -k -b 0 -n 200000 --no-pager -q -o json \
+         --output-fields=MESSAGE,_SOURCE_MONOTONIC_TIMESTAMP,_BOOT_ID"
+    );
     let mut capped = j.clone();
     capped.truncated = true;
     let out = run(&reader, Boot::Current, None, &capped, &ring(KmsgStatus::Failed, ""));
     assert_eq!(out.status, Status::Truncated);
-    assert_eq!(out.reason, "larger than the size cap: first 64 MiB only");
+    assert_eq!(out.reason, "larger than the size cap: first 192 MiB of journal output only");
 }
 
 #[test]
 fn a_capped_or_unfinished_window_is_truncated_and_never_kern_log() {
     let reader = FakeReader::sync(Some("old kern.log contents\n"));
-    let lines = "[    1.0] host kernel: hello\n";
-    // The output cap bounds a long window.
-    let mut capped = journal(ChildOutcome::Exited(0), lines);
+    // The output cap bounds a long window; the record it cut short is dropped.
+    let lines = format!("{RECORD}{{\"__CURSOR\":\"s=2\",\"MESS");
+    let mut capped = journal(ChildOutcome::Exited(0), &lines);
     capped.truncated = true;
     let out = run(&reader, Boot::Current, MIN30, &capped, &ring(KmsgStatus::Read, "ring\n"));
     assert_eq!(out.status, Status::Truncated);
-    assert_eq!(out.reason, "larger than the size cap: first 64 MiB only");
-    assert_eq!(out.data, lines.as_bytes());
+    assert_eq!(out.reason, "larger than the size cap: first 192 MiB of journal output only");
+    assert_eq!(out.data, RENDERED.as_bytes());
     // A window that ran out of time keeps the lines it delivered.
-    let slow = journal(ChildOutcome::TimedOut, lines);
+    let slow = journal(ChildOutcome::TimedOut, RECORD);
     let out = run(&reader, Boot::Current, MIN30, &slow, &ring(KmsgStatus::Read, "ring\n"));
     assert_eq!(out.status, Status::Truncated);
     assert_eq!(out.reason, "journalctl did not finish within 60 s; first lines only");
-    assert_eq!(out.data, lines.as_bytes());
+    assert_eq!(out.data, RENDERED.as_bytes());
     assert!(reader.asked.lock().unwrap().is_empty(), "kern.log must not be read");
     // Without a window, or with no output, a timeout still falls back.
     let out = run(&reader, Boot::Current, None, &slow, &ring(KmsgStatus::Read, "ring\n"));

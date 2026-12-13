@@ -64,6 +64,7 @@ fn covers_the_golden_paths_in_order() {
         [
             "system/os.txt",
             "system/systeminfo.txt",
+            "system/clocks.txt",
             "system/env.txt",
             "system/id.txt",
             "system/wmi-video.txt",
@@ -213,6 +214,7 @@ fn profiles_are_as_documented() {
     let profile = |rel: &str| row(&sources, rel).profile;
     for rel in [
         "system/os.txt",
+        "system/clocks.txt",
         "system/env.txt",
         "system/id.txt",
         "system/wmi-video.txt",
@@ -282,6 +284,7 @@ fn timeouts_caps_and_flags_are_as_documented() {
     assert_eq!(t("packages/driverquery.csv"), Duration::from_secs(30));
     assert_eq!(t("tools/dxdiag/"), Duration::from_secs(120));
     assert_eq!(t("system/wsl.txt"), Duration::from_secs(50));
+    assert_eq!(t("system/clocks.txt"), Duration::from_secs(30));
     for rel in [
         "system/monitors.txt",
         "system/power-sleep-states.txt",
@@ -384,7 +387,7 @@ fn powershell_scripts_survive_command_line_quoting() {
         assert!(!script.contains('"'), "{}", s.rel_path);
         assert!(!script.ends_with('\\'), "{}", s.rel_path);
     }
-    assert_eq!(seen, 11);
+    assert_eq!(seen, 12);
 }
 
 #[test]

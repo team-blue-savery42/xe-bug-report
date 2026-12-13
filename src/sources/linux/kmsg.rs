@@ -19,6 +19,7 @@ use super::debugfs::{collected, needs_text, skipped};
 use super::extract::{Scope, extract_kernel_log};
 use super::text::{
     JournalVerdict, classify_journal, describe_window, format_kmsg_record, journal_argv, kmsg_timestamp,
+    render_journal_json,
 };
 
 /// The kernel ring buffer device.
@@ -45,6 +46,9 @@ pub fn source_timeout(since: Option<Duration>) -> Duration {
 }
 /// The most output kept from `journalctl` or `/dev/kmsg`.
 pub const JOURNAL_MAX_OUTPUT: Bytes = Bytes::mib(64);
+/// The most `journalctl` JSON output read: each record carries about 250 bytes of cursor and
+/// timestamp fields, so the JSON is about three times the text it renders to.
+pub const JOURNAL_MAX_JSON: Bytes = Bytes::mib(192);
 /// The most kept from kern.log.
 const KERN_LOG_MAX: Bytes = Bytes::mib(16);
 
@@ -145,7 +149,7 @@ pub fn kernel_log(
     scope: &Scope,
 ) -> Vec<Produced> {
     let argv = journal_argv(since, boot == Boot::Previous);
-    let journal = run_child(&argv, journal_timeout(since), JOURNAL_MAX_OUTPUT);
+    let journal = run_child(&argv, journal_timeout(since), JOURNAL_MAX_JSON);
     let now = monotonic_now();
     let mut out = kernel_log_with(reader, rel_path, boot, since, &argv, &journal, now, &|not_before| {
         read_kmsg(Path::new(KMSG_PATH), not_before)
@@ -200,7 +204,7 @@ pub fn kernel_log_with(
         && since.is_some()
         && classify_journal(0, &String::from_utf8_lossy(&journal.output)) == JournalVerdict::Ok
     {
-        let mut out = collected(rel_path, journal.output.clone(), via);
+        let mut out = collected(rel_path, render_journal_json(&journal.output), via);
         out.status = Status::Truncated;
         out.reason = format!(
             "journalctl did not finish within {} s; first lines only",
@@ -212,14 +216,14 @@ pub fn kernel_log_with(
         let output = String::from_utf8_lossy(&journal.output);
         match classify_journal(code, &output) {
             JournalVerdict::Ok => {
-                let mut out = collected(rel_path, journal.output.clone(), via);
+                let mut out = collected(rel_path, render_journal_json(&journal.output), via);
                 if journal.truncated {
                     // The cap bounds a long window; what it kept is the answer, not a reason to
                     // fall back to a coarser log.
                     out.status = Status::Truncated;
                     out.reason = format!(
-                        "larger than the size cap: first {} MiB only",
-                        JOURNAL_MAX_OUTPUT.get() / (1024 * 1024)
+                        "larger than the size cap: first {} MiB of journal output only",
+                        JOURNAL_MAX_JSON.get() / (1024 * 1024)
                     );
                 }
                 return vec![out];

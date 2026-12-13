@@ -234,6 +234,19 @@ pub const ISOLATION: &str = concat!(
     r"Get-CimInstance Win32_ComputerSystem | Format-List Manufacturer,Model,HypervisorPresent"
 );
 
+/// The UTC time now, the local offset from UTC and the last boot time, for turning local event times
+/// into UTC on the timeline. `realtime` keeps the line format of the Linux file.
+pub const CLOCKS: &str = concat!(
+    r"$now = [DateTime]::UtcNow; ",
+    r"$off = [TimeZoneInfo]::Local.GetUtcOffset($now); ",
+    r"$sign = if ($off -lt [TimeSpan]::Zero) { '-' } else { '+' }; ",
+    r"'Clocks at collection: UTC now, the local offset from UTC and the last boot.'; ''; ",
+    r"'realtime: ' + $now.ToString('yyyy-MM-ddTHH:mm:ss.ffffffZ'); ",
+    r"'local offset: ' + $sign + $off.Duration().ToString('hh\:mm'); ",
+    r"$os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue; ",
+    r"if ($os) { 'last boot: ' + $os.LastBootUpTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }"
+);
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 #[path = "scripts_tests.rs"]

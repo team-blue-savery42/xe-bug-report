@@ -439,6 +439,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | default | - | `system/meminfo` | Host CPU, memory and interrupt layout. |
 | default | - | `system/interrupts` | Host CPU, memory and interrupt layout. |
 | default | sys_admin | `system/iomem` | Host CPU, memory and interrupt layout. |
+| minimal | - | `system/clocks.txt` | Realtime, monotonic and boot clocks read together, suspends this boot and the local UTC offset. |
 | minimal | - | `system/env.txt` | Environment variables that change GPU runtime behaviour. |
 | minimal | - | `system/id.txt` | Which user, groups and capabilities the collection ran with. |
 | minimal | - | `system/container.txt` | Whether the collection ran inside a container. |
@@ -557,7 +558,14 @@ Notes on the Linux table:
   Windows as well).
 - `xpu-smi/<dev>/samples.csv` is absent with `--minimal` or `--samples 0`.
 - With `--since` the previous-boot row is replaced: `kernel/kmsg.txt` covers the window across
-  reboots.
+  reboots, with a `-- next boot --` line where one begins.
+- `kernel/kmsg.txt` and `kernel/kmsg-prev-boot.txt` from the journal carry both clocks on each line:
+  `[  1.549907] 2026-12-07T13:58:59.380Z message`, the printk stamp as `dmesg` shows it, then the
+  wall-clock time in UTC that the journal recorded (`journalctl -o json`). The printk stamp stops
+  while the host is suspended, so only the second one can be compared with other logs. Read from
+  `/dev/kmsg` (no journal), a line has the printk stamp only; `system/clocks.txt` holds the clocks
+  read together at collection (realtime, monotonic, boottime, and the number of suspends), from
+  which the wall-clock time can be worked out.
 - `kernel/kmsg-extract.txt` (and `kernel/kmsg-prev-boot-extract.txt`) are written next to the kernel
   logs from the same text: the GuC, HuC, DMC and GSC firmware lines, then the first 200 and the last
   200 lines that report an error, warning, hang, reset, IOMMU or PCIe error, or a SIGID, each with two
@@ -860,6 +868,7 @@ Notes on the Linux table:
 | minimal | - | `xpu-smi/version.txt` | build provenance and the Level Zero loader in use |
 | minimal | - | `system/os.txt` | operating system name, version, build and boot time |
 | default | - | `system/systeminfo.txt` | systeminfo: hardware, firmware and hotfix summary |
+| minimal | - | `system/clocks.txt` | UTC time, the local offset from UTC and the last boot time |
 | minimal | - | `system/env.txt` | environment variables that change GPU runtime behaviour |
 | minimal | - | `system/id.txt` | invoking user, groups and privileges |
 | minimal | - | `system/wmi-video.txt` | display adapters as the WMI video controller class |
@@ -1241,7 +1250,7 @@ An excerpt of a manifest written by an ordinary user on a Linux workstation with
     {
       "path": "kernel/kmsg.txt",
       "status": "collected",
-      "via": "journalctl -k -b 0 -n 200000 --no-pager -q -o short-monotonic",
+      "via": "journalctl -k -b 0 -n 200000 --no-pager -q -o json --output-fields=MESSAGE,_SOURCE_MONOTONIC_TIMESTAMP,_BOOT_ID",
       "bytes": 3430187,
       "ms": 4706
     },

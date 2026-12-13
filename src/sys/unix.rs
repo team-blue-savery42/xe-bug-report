@@ -183,15 +183,59 @@ fn set_sigchld_in_child(cmd: &mut Command, handler: libc::sighandler_t) {
 
 /// `CLOCK_MONOTONIC` now, the clock `/dev/kmsg` timestamps use.
 pub fn monotonic_now() -> Duration {
+    clock_now(libc::CLOCK_MONOTONIC)
+}
+
+/// The value of `clock` now; zero when it cannot be read.
+fn clock_now(clock: libc::clockid_t) -> Duration {
     let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     // SAFETY: `ts` is a valid, writable timespec for the duration of the call.
-    let rc = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    let rc = unsafe { libc::clock_gettime(clock, &raw mut ts) };
     if rc != 0 {
         return Duration::ZERO;
     }
     let secs = u64::try_from(ts.tv_sec).unwrap_or(0);
     let nanos = u32::try_from(ts.tv_nsec).unwrap_or(0);
     Duration::new(secs, nanos)
+}
+
+/// The system clocks read one after the other.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Clocks {
+    /// `CLOCK_REALTIME`: time since the Unix epoch.
+    pub realtime: Duration,
+    /// `CLOCK_MONOTONIC`: time since boot, without the time suspended.
+    pub monotonic: Duration,
+    /// `CLOCK_BOOTTIME`: time since boot, with the time suspended (the monotonic clock elsewhere).
+    pub boottime: Duration,
+    /// The local time zone's offset from UTC now, in seconds east.
+    pub utc_offset_secs: i64,
+}
+
+/// The clocks now.
+#[must_use]
+pub fn clocks_now() -> Clocks {
+    #[cfg(target_os = "linux")]
+    let boottime_clock = libc::CLOCK_BOOTTIME;
+    #[cfg(not(target_os = "linux"))]
+    let boottime_clock = libc::CLOCK_MONOTONIC;
+    let realtime = clock_now(libc::CLOCK_REALTIME);
+    let monotonic = clock_now(libc::CLOCK_MONOTONIC);
+    let boottime = clock_now(boottime_clock);
+    Clocks { realtime, monotonic, boottime, utc_offset_secs: utc_offset_secs(realtime) }
+}
+
+/// The local UTC offset at `realtime` (since the epoch), from `localtime_r`; 0 when unknown.
+fn utc_offset_secs(realtime: Duration) -> i64 {
+    let Ok(secs) = libc::time_t::try_from(realtime.as_secs()) else { return 0 };
+    // SAFETY: a zeroed `tm` is a valid value (all integers and a null zone pointer).
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: both pointers are valid for the call; `localtime_r` is thread-safe.
+    let result = unsafe { libc::localtime_r(&raw const secs, &raw mut tm) };
+    // `c_long` is 32 bits wide on 32-bit targets.
+    #[allow(clippy::useless_conversion)]
+    let offset = i64::from(tm.tm_gmtoff);
+    if result.is_null() { 0 } else { offset }
 }
 
 /// A generic netlink socket (`AF_NETLINK`, `SOCK_RAW | SOCK_CLOEXEC`, `NETLINK_GENERIC`), closed on drop.
