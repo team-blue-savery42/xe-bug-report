@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! Drives the collector into the zip writer, then writes `results.txt` and, last, `manifest.json`.
+//! Drives the collector into the zip writer, then writes `timeline.txt`, `results.txt` and, last,
+//! `manifest.json`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use crate::bundle::identity::{IDENTITY_LIMIT, resolve_identity};
 use crate::bundle::manifest::{MANIFEST_INDENT, ManifestInput, XpuSmiInfo, json_text, manifest_json};
 use crate::bundle::results::{CheckResults, RESULTS_NAME, gather, results_text};
 use crate::bundle::source::{Gate, Source, SourceOptions, Status};
+use crate::bundle::timeline::{TIMELINE_NAME, Timeline};
 use crate::error::Error;
 use crate::guard::Guard;
 use crate::redact;
@@ -131,13 +133,19 @@ pub fn write_bundle_with(request: &BundleRequest, table: Arc<[Source]>) -> Resul
         deadline: request.deadline,
     };
     let mut results = Vec::new();
+    let addresses: Vec<String> = request.options.devices.iter().map(|d| d.bdf.to_string()).collect();
+    let mut timeline = Timeline::new(&addresses);
     let artifacts = {
         let mut sink = |name: &str, data: &[u8]| {
             gather(name, data, &mut results);
+            timeline.observe(name, data);
             zip.add(name, data, started)
         };
         collect(table, &options, &mut sink)?
     };
+    let (timeline_text, timeline_result) = timeline.finish(started);
+    zip.add(TIMELINE_NAME, timeline_text.as_bytes(), started)?;
+    results.push(CheckResults { path: TIMELINE_NAME.to_owned(), lines: vec![timeline_result] });
     zip.add(RESULTS_NAME, results_text(&results).as_bytes(), started)?;
 
     let xpu_smi = request.options.xpu_smi.as_deref().map(|path| xpu_smi_info(path, request, &identity));

@@ -674,6 +674,7 @@ const DRIVER_ERRORS: Layer = Layer {
         "devices/<dev>/ras-counters.json",
         "kernel/kmsg.txt",
         "kernel/kmsg-prev-boot.txt",
+        "timeline.txt",
     ]),
 };
 
@@ -689,6 +690,7 @@ const KERNEL_REPORTS: Layer = Layer {
         "dumps/listings.txt",
         "kernel/system-events.txt",
         "kernel/crashcontrol-registry.txt",
+        "timeline.txt",
     ]),
 };
 

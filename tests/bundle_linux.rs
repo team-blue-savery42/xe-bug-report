@@ -277,9 +277,10 @@ fn a_minimal_bundle_is_a_valid_zip_with_the_manifest_last() {
             assert!(source.get("reason").is_some(), "{path} is skipped without a reason");
         }
     }
-    // The writer's own entries: the gathered check results and the manifest.
-    assert_eq!(names.iter().rev().take(2).copied().collect::<Vec<_>>(), ["manifest.json", "results.txt"]);
-    for name in names.iter().filter(|n| **n != "manifest.json" && **n != "results.txt") {
+    // The writer's own entries: the timeline, the gathered check results and the manifest.
+    let own = ["timeline.txt", "results.txt", "manifest.json"];
+    assert_eq!(names.iter().rev().take(3).rev().copied().collect::<Vec<_>>(), own);
+    for name in names.iter().filter(|n| !own.contains(n)) {
         let owned = sources.iter().any(|s| {
             let path = s["path"].as_str().unwrap();
             path == *name || (path.ends_with('/') && name.starts_with(path))

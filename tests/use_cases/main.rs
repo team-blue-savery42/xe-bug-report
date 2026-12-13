@@ -54,10 +54,13 @@ fn placeholders_and_stars_match_within_one_segment() {
     assert!(!matches("tools/coredump-*.txt", "tools/coredumpctl.txt"));
 }
 
+/// The entries the writer adds after the sources, in every bundle; they have no source row.
+const WRITER_ENTRIES: &[&str] = &["timeline.txt", "results.txt", "manifest.json"];
+
 #[test]
 fn every_linux_entry_names_a_row_of_the_golden_table() {
     let golden = linux_golden_paths();
-    for pattern in patterns(Platform::Linux) {
+    for pattern in patterns(Platform::Linux).into_iter().filter(|p| !WRITER_ENTRIES.contains(p)) {
         assert!(golden.iter().any(|path| matches(pattern, path)), "{pattern} matches no Linux row");
     }
 }
@@ -69,7 +72,9 @@ fn every_windows_entry_names_a_known_path() {
     // in the golden list.
     let unlisted =
         |pattern: &str| pattern.starts_with("xpu-smi/<dev>/") || pattern.starts_with("tools/gpu-trace.");
-    for pattern in patterns(Platform::Windows).into_iter().filter(|p| !unlisted(p)) {
+    for pattern in
+        patterns(Platform::Windows).into_iter().filter(|p| !unlisted(p) && !WRITER_ENTRIES.contains(p))
+    {
         assert!(golden.iter().any(|path| matches(pattern, path)), "{pattern} matches no Windows path");
     }
 }

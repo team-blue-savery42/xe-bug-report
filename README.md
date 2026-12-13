@@ -35,6 +35,7 @@ This tool is created for my own benefit as a user of a B70 Pro card while workin
 - [Access required](#access-required)
 - [Privacy](#privacy)
 - [Bundle layout](#bundle-layout)
+- [Timeline](#timeline)
 - [Manifest](#manifest)
 - [Hang safety and signals](#hang-safety-and-signals)
 - [Troubleshooting](#troubleshooting)
@@ -841,7 +842,7 @@ Notes on the Linux table:
   With `NEOReadDebugKeys` set, the variables named in the compute runtime's list of debug keys are
   recorded too, and no others.
 - `tools/coredumpctl.txt` lists recent user-space crashes (newest first) with the program name only,
-  not the executable's directory. `system/container.txt` lists only the mounts that matter to a GPU
+  not the executable's directory; `coredumpctl` runs with `TZ=UTC`, so the times are in UTC. `system/container.txt` lists only the mounts that matter to a GPU
   stack (device nodes, firmware, loader directories, sysfs, devtmpfs, cgroup, overlay) as mount
   point, type and source; the directory a bind mount comes from is not written. The `core_pattern`
   in `system/state.txt` is shown only when it points into a system directory.
@@ -1121,14 +1122,15 @@ Matching rules:
 
 ## Bundle layout
 
-The archive has the same layout on Linux and Windows. `results.txt` and `manifest.json` are the
-last entries. Entry names
+The archive has the same layout on Linux and Windows. `timeline.txt`, `results.txt` and
+`manifest.json` are the last entries. Entry names
 are UTF-8 with `/` separators, never absolute, with no `.` or `..` segment. Each entry's modification
 time is the time collection started. Entries are deflated when that is smaller (`compression` in
 the manifest is `deflate` if any entry was, else `stored`); `unzip -t` accepts every archive.
 
 ```text
 xe-bug-report-20261110T163000Z.zip
+  timeline.txt the GPU events of the bundle in time order, in UTC
   results.txt  the result lines of every check file, in bundle order
   manifest.json
   xpu-smi/   version.txt  discovery.json  topology.txt  raslog/
@@ -1149,6 +1151,30 @@ xe-bug-report-20261110T163000Z.zip
              (Windows); the --trace recording
   attachments/ <n>-<name>/ the files given with --attach
 ```
+
+## Timeline
+
+`timeline.txt` lists the GPU events the bundle holds, oldest first, in UTC, each with the time
+before (`-7h44m`) or after the collection started and the entry and line it came from. It is built
+from the archived entries after redaction and reads nothing from the host. It holds:
+
+- Linux: boots, suspends and resumes, driver initialisation, GPU firmware lines, and the GPU
+  errors, warnings, resets and hangs of the kernel logs (the lines the extract keeps), the last line
+  of the previous boot, device coredumps (`Snapshot time:`) and i915 error states (`Time:`), and
+  user-space crashes from `tools/coredumpctl.txt`.
+- Windows: the System and Application events (`Display` 4101 is a TDR; `Application Error` and
+  `Windows Error Reporting` events are crashes), the graphics event channels and the WER kernel
+  reports. `wevtutil` dates without a zone are read as local time at the offset in
+  `system/clocks.txt`.
+- Both: the start of the collection.
+
+Kernel log lines from the journal carry their wall-clock time. Lines read from `/dev/kmsg` carry
+only the printk stamp, which stops while the host is suspended; they are mapped with
+`system/clocks.txt` (realtime minus the monotonic time since the stamp). That is exact after the
+last resume, and before it when the boot had one suspend whose end is in the log; other lines from
+before a resume are marked `~`, and the header says by how much they may be late. At most 2000
+events are written (the first 200 and the last 1800), and at most 10000 are taken from one entry.
+`results.txt` gets one line: the number of events and the times of the first and last GPU error.
 
 ## Manifest
 
