@@ -304,6 +304,10 @@ Output. On success one report goes to stdout and nothing goes to stderr (except 
 ```text
 Wrote xe-bug-report-20261110T163000Z.zip (712.8 KiB)
   53 sources: 39 complete, 6 partial, 8 not collected
+  checks (results.txt):
+    tools/level-zero.txt: 1 devices on 1 drivers; Sysman: ZE_RESULT_SUCCESS, 1 devices
+    tools/level-zero-build.txt: 0000:03:00.0: built in 52 ms, native binary 6.1 KiB, kernel created
+    tools/opencl-build.txt: 0000:03:00.0 on Intel(R) OpenCL Graphics: built in 410 ms, binary 6.3 KiB, kernel created
   needs root: 4 not collected, 2 partial
   needs root or CAP_SYS_ADMIN: 1 not collected, 4 partial
   other reasons: 3 not collected
@@ -315,8 +319,11 @@ A `partial` source is in the archive but incomplete (size cap, or some files den
 collected` one is absent (skipped, timed out or failed; the totals line then ends with, for example,
 `(1 timed out, 1 failed)`). The `needs` lines and the hint are described under
 [Access required](#access-required); `other reasons` counts sources that are absent, unsupported or
-withheld. A complete run prints only the first two lines. With `--verbose` the `Not complete:` list
-comes before the `Details:` line, which then has no hint.
+withheld. The `checks` lines are the `result:` lines at the top of the check files (the Level Zero
+enumeration, metrics and compile checks, the OpenCL checks, the probe, the display session, the
+activity sample and the others that have them), each cut at 160 characters; the bundle keeps them
+whole in `results.txt`. A complete run prints only the first two lines and the checks. With
+`--verbose` the `Not complete:` list comes before the `Details:` line, which then has no hint.
 
 With `--json`, stdout is the result object, and on failure an error object (exit code 1):
 
@@ -1105,13 +1112,15 @@ Matching rules:
 
 ## Bundle layout
 
-The archive has the same layout on Linux and Windows. `manifest.json` is the last entry. Entry names
+The archive has the same layout on Linux and Windows. `results.txt` and `manifest.json` are the
+last entries. Entry names
 are UTF-8 with `/` separators, never absolute, with no `.` or `..` segment. Each entry's modification
 time is the time collection started. Entries are deflated when that is smaller (`compression` in
 the manifest is `deflate` if any entry was, else `stored`); `unzip -t` accepts every archive.
 
 ```text
 xe-bug-report-20261110T163000Z.zip
+  results.txt  the result lines of every check file, in bundle order
   manifest.json
   xpu-smi/   version.txt  discovery.json  topology.txt  raslog/
              <dev>/       discovery.json  stats.json  config.txt  health.json

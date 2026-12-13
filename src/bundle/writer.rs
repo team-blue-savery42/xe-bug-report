@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Drives the collector into the zip writer and writes `manifest.json` last.
+//! Drives the collector into the zip writer, then writes `results.txt` and, last, `manifest.json`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,6 +10,7 @@ use crate::archive::zip::{Compression, ZipWriter};
 use crate::bundle::collect::{CollectOptions, collect, remove_outstanding_temp_dirs};
 use crate::bundle::identity::{IDENTITY_LIMIT, resolve_identity};
 use crate::bundle::manifest::{MANIFEST_INDENT, ManifestInput, XpuSmiInfo, json_text, manifest_json};
+use crate::bundle::results::{CheckResults, RESULTS_NAME, gather, results_text};
 use crate::bundle::source::{Gate, Source, SourceOptions, Status};
 use crate::error::Error;
 use crate::guard::Guard;
@@ -80,6 +81,8 @@ pub struct BundleResult {
     pub archive_bytes: Bytes,
     /// How entries were stored.
     pub compression: Compression,
+    /// The `result:` lines of the check files, in bundle order.
+    pub results: Vec<CheckResults>,
 }
 
 /// The default archive name: "xe-bug-report-YYYYMMDDTHHMMSSZ.zip" in UTC.
@@ -127,10 +130,15 @@ pub fn write_bundle_with(request: &BundleRequest, table: Arc<[Source]>) -> Resul
         xpu_smi: request.options.xpu_smi.clone(),
         deadline: request.deadline,
     };
+    let mut results = Vec::new();
     let artifacts = {
-        let mut sink = |name: &str, data: &[u8]| zip.add(name, data, started);
+        let mut sink = |name: &str, data: &[u8]| {
+            gather(name, data, &mut results);
+            zip.add(name, data, started)
+        };
         collect(table, &options, &mut sink)?
     };
+    zip.add(RESULTS_NAME, results_text(&results).as_bytes(), started)?;
 
     let xpu_smi = request.options.xpu_smi.as_deref().map(|path| xpu_smi_info(path, request, &identity));
     let os = Guard::new(OS_DESCRIPTION_LIMIT).bounded("os", sources::os_description).unwrap_or_default();
@@ -149,7 +157,7 @@ pub fn write_bundle_with(request: &BundleRequest, table: Arc<[Source]>) -> Resul
     manifest.push('\n');
     zip.add(MANIFEST_NAME, manifest.as_bytes(), started)?;
     let archive_bytes = zip.finish()?;
-    Ok(BundleResult { artifacts, archive_bytes, compression })
+    Ok(BundleResult { artifacts, archive_bytes, compression, results })
 }
 
 /// The xpu-smi path and version line for the manifest. The version goes through the redaction

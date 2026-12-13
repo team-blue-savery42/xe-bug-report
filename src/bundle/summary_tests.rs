@@ -70,6 +70,24 @@ fn a_complete_run_is_two_lines() {
 }
 
 #[test]
+fn the_check_results_follow_the_totals_even_in_a_complete_run() {
+    let mut result = result_of(&[Status::Collected, Status::Collected], 812);
+    result.results = vec![crate::bundle::results::CheckResults {
+        path: "tools/opencl-build.txt".into(),
+        lines: vec![
+            "0000:03:00.0 on rusticl: built in 7 ms".into(),
+            "0000:00:02.0 on rusticl: built in 9 ms".into(),
+        ],
+    }];
+    assert_eq!(
+        format_report(&result, Path::new("b.zip"), Privilege::Unprivileged, false),
+        "Wrote b.zip (812 B)\n  2 sources: 2 complete\n  checks (results.txt):\n\
+         \x20   tools/opencl-build.txt: 0000:03:00.0 on rusticl: built in 7 ms\n\
+         \x20   tools/opencl-build.txt: 0000:00:02.0 on rusticl: built in 9 ms\n"
+    );
+}
+
+#[test]
 fn timeouts_and_failures_are_named_and_need_no_sudo_hint() {
     let result = result_of(&[Status::Collected, Status::TimedOut, Status::Failed, Status::Skipped], 1536);
     let text = format_report(&result, Path::new("b.zip"), Privilege::Unprivileged, false);
