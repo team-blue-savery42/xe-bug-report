@@ -6,11 +6,12 @@
 //! The executable column holds full paths such as `/opt/<company>/<project>/bin/app`; the program
 //! name is what a triage needs and the directories can name an employer or a project. No core file
 //! is read: the stack traces are the ones systemd-coredump wrote into the journal at crash time.
+//! Times are in UTC.
 
 use std::time::Duration;
 
 use crate::bundle::source::{Produced, Status};
-use crate::procio::{ChildOutcome, ChildResult, run_child};
+use crate::procio::{ChildOutcome, ChildResult, run_child_with_env};
 use crate::units::Bytes;
 
 use super::debugfs::{collected, skipped};
@@ -30,6 +31,9 @@ const INFO_TIMEOUT: Duration = Duration::from_secs(10);
 const INFO_MAX: Bytes = Bytes::kib(512);
 /// Time the backtrace source gets: the list, every info run, and starting them.
 pub const BACKTRACE_SOURCE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Set for every `coredumpctl` run: its times are then printed in UTC, comparable with the other
+/// logs and the same whatever the host's zone or daylight saving time.
+const UTC: &[(&str, &str)] = &[("TZ", "UTC")];
 /// Library names whose presence in a stack frame makes a crash a GPU runtime crash.
 pub const GPU_RUNTIME_FRAMES: &[&str] =
     &["libze_intel_gpu", "libze_loader", "libigc", "libigdrcl", "libOpenCL", "libigdfcl"];
@@ -76,7 +80,7 @@ pub fn coredumpctl_argv(since: Option<Duration>) -> Vec<String> {
 /// Runs `coredumpctl list` and delivers the list with executable basenames only.
 pub fn crash_list(rel_path: &str, since: Option<Duration>) -> Vec<Produced> {
     let argv = coredumpctl_argv(since);
-    let result = run_child(&argv, COREDUMPCTL_TIMEOUT, OUTPUT_MAX);
+    let result = run_child_with_env(&argv, UTC, COREDUMPCTL_TIMEOUT, OUTPUT_MAX);
     list_from(rel_path, &argv.join(" "), &result.outcome, &result.output, result.truncated)
 }
 
@@ -171,11 +175,11 @@ pub fn privacy_filtered(info: &str) -> String {
 /// skipped artifact when there is none.
 pub fn gpu_backtraces(pattern: &str, since: Option<Duration>) -> Vec<Produced> {
     let argv = coredumpctl_argv(since);
-    let list = run_child(&argv, COREDUMPCTL_TIMEOUT, OUTPUT_MAX);
+    let list = run_child_with_env(&argv, UTC, COREDUMPCTL_TIMEOUT, OUTPUT_MAX);
     backtraces_from(pattern, &list.outcome, &list.output, |pid| {
         let argv: Vec<String> =
             ["coredumpctl", "info", "--no-pager", &pid.to_string()].iter().map(|s| (*s).to_owned()).collect();
-        run_child(&argv, INFO_TIMEOUT, INFO_MAX)
+        run_child_with_env(&argv, UTC, INFO_TIMEOUT, INFO_MAX)
     })
 }
 

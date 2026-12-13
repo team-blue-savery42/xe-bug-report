@@ -122,13 +122,17 @@ fn a_bundle_lists_manifest_last_and_passes_unzip() {
             "tools/out/stdout.txt",
             "tools/out/f",
             "kernel/b.txt",
+            "timeline.txt",
             "results.txt",
             "manifest.json"
         ]
     );
-    assert_eq!(result.results.len(), 1);
+    assert_eq!(result.results.len(), 2);
     let results = entry_text(&output, "results.txt").unwrap();
-    assert!(results.ends_with("\nkernel/b.txt\n  built\n"), "{results}");
+    assert!(results.contains("\nkernel/b.txt\n  built\n"), "{results}");
+    assert!(results.ends_with("\ntimeline.txt\n  1 events, no GPU error\n"), "{results}");
+    let timeline = entry_text(&output, "timeline.txt").unwrap();
+    assert!(timeline.trim_end().ends_with("collection started  (manifest.json)"), "{timeline}");
 
     let manifest = manifest_of(&output).unwrap();
     assert_eq!(manifest["schema"], 1);
@@ -216,7 +220,7 @@ fn an_expired_deadline_still_finishes_the_archive() {
     assert!(result.artifacts.iter().all(|a| a.reason == "collector deadline reached"));
     let Some(test) = unzip(&["-t"], &output) else { return };
     assert!(test.contains("No errors detected"), "{test}");
-    assert_eq!(unzip(&["-Z1"], &output).unwrap().trim(), "results.txt\nmanifest.json");
+    assert_eq!(unzip(&["-Z1"], &output).unwrap().trim(), "timeline.txt\nresults.txt\nmanifest.json");
 }
 
 #[test]

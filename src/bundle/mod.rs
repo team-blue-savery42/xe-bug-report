@@ -7,4 +7,5 @@ pub mod manifest;
 pub mod results;
 pub mod source;
 pub mod summary;
+pub mod timeline;
 pub mod writer;
