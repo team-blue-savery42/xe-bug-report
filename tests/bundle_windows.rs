@@ -93,6 +93,7 @@ fn list_full_names_only_known_paths() {
     let optional = [
         "tools/vulkaninfo.txt",
         "tools/sycl-ls.txt",
+        "tools/sycl-ls-trace.txt",
         "tools/ocloc-version.txt",
         "tools/unitrace-version.txt",
         "tools/vpl-inspect.txt",

@@ -18,6 +18,7 @@ pub mod opencl;
 pub mod opencl_build;
 #[cfg(any(target_os = "linux", windows))]
 pub mod probe_kernel;
+pub mod sycl;
 pub mod trace;
 #[cfg(any(windows, test))]
 pub mod windows;

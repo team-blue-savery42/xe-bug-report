@@ -10,6 +10,7 @@ use std::time::Duration;
 const OPTIONAL_TOOL_ROWS: &[&str] = &[
     "tools/vulkaninfo.txt",
     "tools/sycl-ls.txt",
+    "tools/sycl-ls-trace.txt",
     "tools/ocloc-version.txt",
     "tools/unitrace-version.txt",
     "tools/vpl-inspect.txt",
@@ -108,6 +109,7 @@ fn covers_the_golden_paths_in_order() {
             "tools/opencl-build.txt",
             "tools/vulkaninfo.txt",
             "tools/sycl-ls.txt",
+            "tools/sycl-ls-trace.txt",
             "tools/ocloc-version.txt",
             "tools/unitrace-version.txt",
             "tools/vpl-inspect.txt",
@@ -126,7 +128,10 @@ fn each_tool_row_follows_its_tool() {
     let options = SourceOptions::default();
     for (tools, rel) in [
         (UserModeTools { vulkaninfo: true, ..UserModeTools::default() }, &["tools/vulkaninfo.txt"][..]),
-        (UserModeTools { sycl_ls: true, ..UserModeTools::default() }, &["tools/sycl-ls.txt"]),
+        (
+            UserModeTools { sycl_ls: true, ..UserModeTools::default() },
+            &["tools/sycl-ls.txt", "tools/sycl-ls-trace.txt"],
+        ),
         (UserModeTools { ocloc: true, ..UserModeTools::default() }, &["tools/ocloc-version.txt"]),
         (UserModeTools { unitrace: true, ..UserModeTools::default() }, &["tools/unitrace-version.txt"]),
         (

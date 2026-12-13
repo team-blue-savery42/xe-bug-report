@@ -98,7 +98,7 @@ Linux:
 | `vpl-inspect` | [VPL tools](https://github.com/intel/libvpl-tools) | `tools/vpl-inspect*.txt` |
 | `vulkaninfo` | Vulkan-Tools | `tools/vulkaninfo.txt` |
 | `eglinfo` | Mesa demos | `tools/eglinfo.txt` |
-| `sycl-ls` | [Intel oneAPI DPC++](https://github.com/intel/llvm) | `tools/sycl-ls.txt` |
+| `sycl-ls` | [Intel oneAPI DPC++](https://github.com/intel/llvm) | `tools/sycl-ls.txt`, `tools/sycl-ls-trace.txt` |
 | `icpx` | [Intel oneAPI DPC++](https://github.com/intel/llvm) | `tools/icpx-version.txt` |
 | `intel_gpu_top` | [igt-gpu-tools](https://gitlab.freedesktop.org/drm/igt-gpu-tools) | `tools/intel_gpu_top.txt` |
 | `trace-cmd` | [trace-cmd](https://git.kernel.org/pub/scm/utils/trace-cmd/trace-cmd.git) | `tools/gpu-trace.*` (`--trace`) |
@@ -123,7 +123,7 @@ with Windows):
 | `dxdiag` | Windows | `tools/dxdiag/` (`--full`) |
 | `wpr` | Windows | `tools/gpu-trace.*` (`--trace`) |
 | `vulkaninfo` | Vulkan runtime or [Vulkan-Tools](https://github.com/KhronosGroup/Vulkan-Tools) | `tools/vulkaninfo.txt` |
-| `sycl-ls` | [Intel oneAPI DPC++](https://github.com/intel/llvm) | `tools/sycl-ls.txt` |
+| `sycl-ls` | [Intel oneAPI DPC++](https://github.com/intel/llvm) | `tools/sycl-ls.txt`, `tools/sycl-ls-trace.txt` |
 | `ocloc` | [Intel Graphics Compute Runtime](https://github.com/intel/compute-runtime) or oneAPI | `tools/ocloc-version.txt` |
 | `unitrace` | [Intel PTI-GPU](https://github.com/intel/pti-gpu) | `tools/unitrace-version.txt` |
 | `vpl-inspect` | [VPL tools](https://github.com/intel/libvpl-tools) | `tools/vpl-inspect*.txt` |
@@ -507,6 +507,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | default | device_access | `tools/vulkaninfo.txt` | Vulkan loader, drivers and devices. |
 | default | device_access | `tools/eglinfo.txt` | EGL and OpenGL renderer and driver version per platform. |
 | default | device_access | `tools/sycl-ls.txt` | SYCL platforms and devices. |
+| default | device_access | `tools/sycl-ls-trace.txt` | sycl-ls with SYCL_UR_TRACE=1: how Unified Runtime discovered its adapters and devices, and why one is missing. |
 | default | device_access | `tools/intel_gpu_top.txt` | GPU devices and render nodes as the monitoring tool sees them. |
 | default | - | `tools/unitrace-version.txt` | Version of the Level Zero, OpenCL and SYCL application tracer. |
 | default | - | `tools/icpx-version.txt` | Compiler version. |
@@ -762,6 +763,10 @@ Notes on the Linux table:
   way: a child killed after 30 seconds, the compiler caches off (`NEO_CACHE_PERSISTENT=0`, and
   `MESA_SHADER_CACHE_DISABLE=true` for rusticl), one `result:` line per device named
   by its PCI address (`cl_khr_pci_bus_info`) and platform, then each device's build log.
+- `tools/sycl-ls-trace.txt` runs `sycl-ls` again with `SYCL_UR_TRACE=1`, which makes the DPC++
+  runtime log how Unified Runtime discovers its adapters and devices (it sets `UR_LOG_LOADER` and
+  the adapter loggers to `level:info;output:stdout`). When `tools/sycl-ls.txt` lacks a device, this
+  file says which adapter library was or was not loaded and what the adapter reported.
 - `system/drm-clients.txt` lists the processes that hold a DRM device node open and the `drm-*`
   usage lines of each (memory per region, engine time). Without root only the caller's own processes
   can be listed, and the source is then `truncated` with `needs root`. Every read goes through the
@@ -872,6 +877,7 @@ Notes on the Linux table:
 | default | - | `tools/opencl.txt` | OpenCL platforms and devices as the ICD loader reports them, where clinfo does not exist |
 | default | - | `tools/vulkaninfo.txt` | Vulkan loader, drivers and devices |
 | default | - | `tools/sycl-ls.txt` | SYCL platforms and devices |
+| default | - | `tools/sycl-ls-trace.txt` | sycl-ls with SYCL_UR_TRACE=1: how Unified Runtime discovered its adapters and devices, and why one is missing |
 | default | - | `tools/ocloc-version.txt` | compute runtime release of the offline compiler |
 | default | - | `tools/unitrace-version.txt` | version of the Level Zero, OpenCL and SYCL application tracer |
 | default | - | `tools/vpl-inspect.txt` | VPL implementations the dispatcher finds: library, acceleration mode, API version, device |
@@ -924,9 +930,9 @@ Notes on the Windows table:
   (bus 0). A link below its maximum can be power saving at idle; compare under load. A discrete
   Arc GPU sits behind a PCIe switch on its card: Windows reports only the link from that switch to
   the GPU (2.5 GT/s x1), not the slot link, and the file says so in a `link note` line.
-- `tools/vulkaninfo.txt`, `tools/sycl-ls.txt`, `tools/ocloc-version.txt`,
-  `tools/unitrace-version.txt` and `tools/vpl-inspect*.txt` exist only where the tool is found (PATH
-  or the configuration file).
+- `tools/vulkaninfo.txt`, `tools/sycl-ls.txt`, `tools/sycl-ls-trace.txt`,
+  `tools/ocloc-version.txt`, `tools/unitrace-version.txt` and `tools/vpl-inspect*.txt` exist only
+  where the tool is found (PATH or the configuration file).
   They load the user-mode driver, so they run in a guard group of their own with a 20 s limit.
   `tools/ocloc-version.txt` has the same `ocloc --version` and `ocloc query` report as the top of
   `system/gpu-runtime.txt` on Linux (50 s limit); the ocloc of oneAPI 2025.1 rejects `--version`,
@@ -945,9 +951,9 @@ Notes on the Windows table:
   event codes, module and driver) of the newest kernel reports and drops user-interface text, loaded
   module lists, application paths and the machine name; dumps are never copied.
 - `tools/level-zero.txt`, `tools/level-zero-metrics.txt` and `tools/level-zero-build.txt` are the
-  Linux views of the same names (see the Linux notes), in a guard group of their own. The loader is `ze_loader.dll`, which the
-  graphics driver installs in System32; it is loaded from the application directory and System32
-  only, never from the current directory or PATH. The `file:` line under `[loader]` says which file
+  Linux views of the same names (see the Linux notes), in a guard group of their own. The loader
+  is `ze_loader.dll`, which the graphics driver installs in System32; it is loaded from the
+  application directory and System32 only, never from the current directory or PATH. The `file:` line under `[loader]` says which file
   was loaded. The metrics check has no observation setting to report; its `access:` line says
   whether the collection ran elevated.
 - `tools/opencl-build.txt` is the Linux view of the same name, in the guard group of the Level Zero
