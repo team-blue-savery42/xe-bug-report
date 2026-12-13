@@ -475,6 +475,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | default | - | `system/power.txt` | Power supplies, platform profile, power limits, temperatures and CPU governor. |
 | default | root | `system/drm-clients.txt` | Processes that hold the GPU open and their memory and engine use. |
 | default | - | `system/display-session.txt` | Login sessions (type, desktop, seat, state) and the process that holds DRM master on each GPU. |
+| default | - | `system/gpu-activity.txt` | Two readings 2 s apart: each GT's frequency, idle residency and throttle reasons, and each client's engine use. |
 | default | root | `system/igsc.txt` | GSC firmware, firmware data and option ROM versions of each discrete GPU. |
 | minimal | root | `processes/<pid>/` | GPU libraries, GPU runtime environment and thread wait states of a process (--pid). |
 | default | - | `pci/lspci-nn.txt` | PCI devices with numeric ids. |
@@ -779,6 +780,19 @@ Notes on the Linux table:
   `clients` file of each GPU's debugfs directory and names the process that holds DRM master, the
   display server; `systemd-logind` usually shows as master as well, because it opens the card for
   the session.
+- `system/gpu-activity.txt` reads each GT twice, 2 seconds apart: the actual and requested
+  frequency, the idle residency (`rc6_residency_ms` on i915, `gtidle/idle_residency_ms` on xe) and
+  the throttle status and reasons. A GT idle for at least 80% of the interval is reported as idle,
+  otherwise as busy, or busy and throttled with the reasons set (`pl1`, `thermal`, ...). Between
+  the two readings the DRM client scan runs twice, and each client's engine use is the change in
+  its `drm-engine-*` time (divided by the class's engine count) or in its `drm-cycles-*` against
+  `drm-total-cycles-*`; the busiest client is named at the top. A GT that is not idle while no
+  client used an engine is reported as held awake, with its idle state (`gtidle/idle_status` on xe)
+  and, as root, the forcewake references the driver holds on it (the `force wake` lines of the xe
+  debugfs `info`): a reference that is never released keeps the GT out of its idle state and the
+  card drawing power with nothing running. A runtime-suspended device is
+  reported as idle and not read, so the sample does not wake it. Without root only the caller's
+  own processes are scanned, and the source is then `truncated` with `needs root`.
 - `processes/<pid>/` exists only for the processes named with `--pid`, whatever the profile. The
   libraries listed are the compute runtime set of `system/gpu-runtime.txt` plus `libigdrcl`,
   `libmesa*` and `libvulkan_intel*`; a path ending in ` (deleted)` is a library that was replaced on
@@ -1271,7 +1285,7 @@ A GPU problem often comes with a hung driver, and a hung read must not hang the 
   process group (Linux) or job object (Windows) at the limit.
 - Sources are grouped: the sources of one GPU form a group; on Linux the user-mode tools
   (`vulkaninfo`, `eglinfo`, `clinfo`, `vainfo`, ...) form another, the scan for processes that hold
-  the GPU open and the DRM master lookup a third and the reading of the user's home and working directory files a fourth,
+  the GPU open, the DRM master lookup and the activity sample a third and the reading of the user's home and working directory files a fourth,
   because those open the render node, read driver statistics or may stall on a network file system;
   all the others (host files, other host tools) form the last. When one read in a group does not
   return in time, the helper is abandoned, that source is recorded as `timed_out`, and the remaining

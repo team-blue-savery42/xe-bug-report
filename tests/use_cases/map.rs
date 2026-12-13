@@ -648,9 +648,18 @@ const GPU_TOP: Layer = Layer {
 
 const PERF_COUNTERS: Layer = Layer {
     name: "GPU performance counters",
-    projects: &[WINDOWS],
-    checks: windows_only(&["Get-Counter '\\GPU Engine(*)\\Utilization Percentage'"]),
-    entries: windows_only(&["system/gpu-counters.txt"]),
+    projects: &[XE, I915, WINDOWS],
+    checks: PerPlatform {
+        linux: &[
+            "grep . /sys/class/drm/card<n>/gt/gt0/{rps_act_freq_mhz,rc6_residency_ms,throttle_reason_*}",
+            "sudo grep drm- /proc/<pid>/fdinfo/<fd>",
+        ],
+        windows: &["Get-Counter '\\GPU Engine(*)\\Utilization Percentage'"],
+    },
+    entries: PerPlatform {
+        linux: &["system/gpu-activity.txt", "system/drm-clients.txt"],
+        windows: &["system/gpu-counters.txt"],
+    },
 };
 
 const DRIVER_ERRORS: Layer = Layer {

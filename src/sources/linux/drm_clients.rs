@@ -63,11 +63,32 @@ fn value_of<'a>(lines: &'a [String], key: &str) -> Option<&'a str> {
     lines.iter().find_map(|l| l.strip_prefix(key)?.strip_prefix(':').map(str::trim))
 }
 
+/// One client the scan found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Client {
+    pub pid: u32,
+    /// The process's `comm`, or `?`.
+    pub comm: String,
+    pub fd: u32,
+    /// Its `drm-*` lines ([`drm_lines`]).
+    pub lines: Vec<String>,
+}
+
+impl Client {
+    /// The value of the `key: value` line `key`.
+    #[must_use]
+    pub fn value(&self, key: &str) -> Option<&str> {
+        value_of(&self.lines, key)
+    }
+}
+
 /// What the scan found.
 #[derive(Debug, Default)]
 pub struct Scan {
     /// The report body: one block per client.
     pub clients: String,
+    /// The same clients, one entry each.
+    pub found: Vec<Client>,
     /// Clients listed.
     pub count: usize,
     /// Processes looked at.
@@ -139,9 +160,10 @@ pub fn scan(reader: &dyn Reader, proc_root: &Path, budget: Duration) -> Scan {
                     "  (no drm-* statistics: the driver does not publish them, or the file was unreadable)\n",
                 );
             }
-            for line in lines {
+            for line in &lines {
                 let _ = writeln!(result.clients, "  {line}");
             }
+            result.found.push(Client { pid, comm, fd, lines });
         }
     }
     result
