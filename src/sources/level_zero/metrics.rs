@@ -21,19 +21,16 @@ use std::fmt::Write as _;
 use std::io::Write;
 use std::time::Duration;
 
-use crate::bundle::source::{Produced, Status};
-use crate::procio::{ChildOutcome, run_child_with_env, self_executable_path};
+use crate::bundle::source::Produced;
 use crate::sys::level_zero::metrics::{MetricGroup, SAMPLING_EVENT_BASED, SAMPLING_TIME_BASED};
-use crate::sys::level_zero::{
-    Context, Device, Driver, LOADER, LevelZero, ZE_INIT_FLAG_GPU_ONLY, ZE_RESULT_SUCCESS, ZeResult,
-};
+use crate::sys::level_zero::{Context, Device, Driver, LOADER, LevelZero, ZE_RESULT_SUCCESS, ZeResult};
 use crate::units::Bytes;
 
 use super::info::{
-    Emitter, Entry, InfoReport, LOADER_SECTION, describe_call, field, flag_names, format_body, format_log,
-    parse_report, pci_address,
+    Emitter, Entry, InfoReport, LOADER_SECTION, child_protocol, describe_call, each_device, flag_names,
+    format_body, format_log, init_gpu, pci_address, unfinished,
 };
-use super::{ChildEnd, child_end, collected, skipped};
+use super::{ChildEnd, ChildSource};
 
 /// The argument that makes the executable run the metrics child instead of a collection.
 pub const CHILD_ARG: &str = "--level-zero-metrics-child";
@@ -43,6 +40,14 @@ pub const CHILD_DEADLINE: Duration = Duration::from_secs(20);
 pub const SOURCE_TIMEOUT: Duration = Duration::from_secs(CHILD_DEADLINE.as_secs() + 10);
 /// Largest child output kept, the runtime's log included.
 const OUTPUT_MAX: Bytes = Bytes::kib(512);
+/// The metrics child as a source.
+const METRICS: ChildSource = ChildSource {
+    name: "metrics",
+    task: "metrics check",
+    arg: CHILD_ARG,
+    env: METRICS_ENV,
+    output_max: OUTPUT_MAX,
+};
 /// Set in the child's environment: metrics on, and the runtime's metrics log at the debug level
 /// (`PrintL0MetricLogs`: 1 errors, 3 warnings, 7 debug; a few KiB), which `NEOReadDebugKeys` makes
 /// it read.
@@ -68,40 +73,11 @@ const QUERY_SUFFIX: &str = " query pool";
 /// The metrics child: loads Level Zero, then checks every device of every driver, and writes the
 /// protocol to `out`. Returns the exit code (0 whenever the protocol was written to the end).
 pub fn child_main(out: &mut dyn Write) -> i32 {
-    let mut emit = Emitter { out };
-    match LevelZero::load() {
-        Ok(ze) => check_all(&ze, &mut emit),
-        Err(error) => emit.line(&format!("loader\terror\t{}", field(&error))),
-    }
-    emit.line("end");
-    0
-}
-
-/// Everything after the loader loaded.
-fn check_all(ze: &LevelZero, emit: &mut Emitter<'_>) {
-    emit.line("loader\tok");
-    if let Some(file) = ze.file() {
-        emit.fact(LOADER_SECTION, "file", file);
-    }
-    let result = ze.init(ZE_INIT_FLAG_GPU_ONLY);
-    emit.call(LOADER_SECTION, "zeInit(ZE_INIT_FLAG_GPU_ONLY)", result);
-    if result != ZE_RESULT_SUCCESS {
-        return;
-    }
-    let drivers = match ze.drivers() {
-        Ok(drivers) => drivers,
-        Err(code) => return emit.call(LOADER_SECTION, "zeDriverGet", code),
-    };
-    for (d, driver) in drivers.into_iter().enumerate() {
-        match ze.devices(driver) {
-            Ok(devices) => {
-                for (n, device) in devices.into_iter().enumerate() {
-                    check_device(ze, driver, device, &format!("device {d}.{n}"), emit);
-                }
-            }
-            Err(code) => emit.call(&format!("driver {d}"), "zeDeviceGet", code),
+    child_protocol(out, |ze, emit| {
+        if init_gpu(ze, emit) {
+            each_device(ze, emit, check_device);
         }
-    }
+    })
 }
 
 /// The metric groups of one device, then the streamer and the query pool checks.
@@ -331,12 +307,9 @@ fn summary(report: &InfoReport, access: &Access, end: &ChildEnd, deadline: Durat
     if lines.is_empty() {
         lines = device_lines(report);
     }
-    let last = report.sections.last().map_or(LOADER_SECTION, |(name, _)| name.as_str());
-    match end {
-        ChildEnd::Killed => lines.push(format!("killed at the {} s deadline in {last}", deadline.as_secs())),
-        ChildEnd::Ended(reason) => lines.push(format!("the child ended in {last}: {reason}")),
-        ChildEnd::Finished if lines.is_empty() => lines.push("no devices".to_owned()),
-        ChildEnd::Finished => {}
+    lines.extend(unfinished(report, end, deadline));
+    if lines.is_empty() {
+        lines.push("no devices".to_owned());
     }
     if metrics_discovery_missing(report) {
         lines.push(
@@ -418,39 +391,19 @@ pub fn format_report(
 /// into the report.
 #[must_use]
 pub fn check_with(rel_path: &str, argv: &[String], access: &Access, deadline: Duration) -> Produced {
-    let result = run_child_with_env(argv, METRICS_ENV, deadline, OUTPUT_MAX);
-    if matches!(result.outcome, ChildOutcome::NotFound | ChildOutcome::SpawnFailed(_))
-        && let ChildEnd::Ended(reason) = child_end(&result.outcome, false)
-    {
-        let mut out = skipped(rel_path, format!("the metrics child: {reason}"));
-        out.status = Status::Failed;
-        return out;
-    }
-    let report = parse_report(&String::from_utf8_lossy(&result.output));
-    let end = child_end(&result.outcome, report.ended);
-    collected(
-        rel_path,
-        format_report(&report, access, &end, deadline, result.truncated),
-        format!("xe-bug-report {CHILD_ARG} ({LOADER})"),
-    )
+    METRICS.run(rel_path, argv, deadline, |report, end, truncated| {
+        format_report(report, access, end, deadline, truncated)
+    })
 }
 
 /// The `tools/level-zero-metrics.txt` source: runs this executable as the metrics child, with
 /// `access` (see [`Access::new`] and [`Access::elevation`]) at the top of the report.
 #[must_use]
 pub fn level_zero_metrics(rel_path: &str, access: &Access) -> Vec<Produced> {
-    let Some(executable) = self_executable_path() else {
-        let mut out =
-            skipped(rel_path, "cannot locate the xe-bug-report executable to run the metrics check");
-        out.status = Status::Failed;
-        return vec![out];
-    };
-    vec![check_with(
-        rel_path,
-        &[executable.to_string_lossy().into_owned(), CHILD_ARG.to_owned()],
-        access,
-        CHILD_DEADLINE,
-    )]
+    match METRICS.self_argv(rel_path) {
+        Ok(argv) => vec![check_with(rel_path, &argv, access, CHILD_DEADLINE)],
+        Err(out) => vec![out],
+    }
 }
 
 #[cfg(test)]

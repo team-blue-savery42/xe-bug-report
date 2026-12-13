@@ -25,8 +25,7 @@ use std::fmt::Write as _;
 use std::io::Write;
 use std::time::Duration;
 
-use crate::bundle::source::{Produced, Status};
-use crate::procio::{ChildOutcome, run_child_with_env, self_executable_path};
+use crate::bundle::source::Produced;
 use crate::sys::level_zero::{
     Device, Driver, Firmware, FrequencyDomain, LOADER, LevelZero, MemoryModule, MemoryProperties, PciAddress,
     PciSpeed, SysmanDevice, TemperatureSensor, ZE_INIT_FLAG_GPU_ONLY, ZE_RESULT_MISSING_ENTRY_POINT,
@@ -34,7 +33,7 @@ use crate::sys::level_zero::{
 };
 use crate::units::Bytes;
 
-use super::{ChildEnd, child_end, collected, describe_result, skipped};
+use super::{ChildEnd, ChildSource, describe_result};
 
 /// The argument that makes the executable run the enumeration child instead of a collection.
 pub const CHILD_ARG: &str = "--level-zero-info-child";
@@ -44,6 +43,14 @@ pub const CHILD_DEADLINE: Duration = Duration::from_secs(15);
 pub const SOURCE_TIMEOUT: Duration = Duration::from_secs(CHILD_DEADLINE.as_secs() + 10);
 /// Largest child output kept, loader log included.
 const OUTPUT_MAX: Bytes = Bytes::kib(256);
+/// The enumeration child as a source.
+const ENUMERATION: ChildSource = ChildSource {
+    name: "enumeration",
+    task: "enumeration",
+    arg: CHILD_ARG,
+    env: LOADER_LOG_ENV,
+    output_max: OUTPUT_MAX,
+};
 /// The loader's logging switches, set in the child's environment: debug-level logging to the
 /// console (never to a file), and the older debug trace of the driver search.
 pub const LOADER_LOG_ENV: &[(&str, &str)] = &[
@@ -344,29 +351,57 @@ const TEMPERATURE_SENSORS_KIND: Kind = Kind {
 /// writes the protocol to `out`. Returns the exit code (0 whenever the protocol was written to the
 /// end).
 pub fn child_main(out: &mut dyn Write) -> i32 {
+    child_protocol(out, describe_all)
+}
+
+/// The frame of every Level Zero child: loads Level Zero, runs `body` when it loaded, and writes
+/// `end`. Returns the exit code, 0.
+pub(super) fn child_protocol(out: &mut dyn Write, body: impl FnOnce(&LevelZero, &mut Emitter<'_>)) -> i32 {
     let mut emit = Emitter { out };
-    let ze = match LevelZero::load() {
-        Ok(ze) => ze,
-        Err(error) => {
-            emit.line(&format!("loader\terror\t{}", field(&error)));
-            emit.line("end");
-            return 0;
-        }
-    };
-    describe_all(&ze, &mut emit);
+    match LevelZero::load() {
+        Ok(ze) => body(&ze, &mut emit),
+        Err(error) => emit.line(&format!("loader\terror\t{}", field(&error))),
+    }
     emit.line("end");
     0
 }
 
-/// Everything after the loader loaded: `zeInit`, every driver and device, then Sysman.
-fn describe_all(ze: &LevelZero, emit: &mut Emitter<'_>) {
+/// Reports the loaded loader and initializes Level Zero for GPUs; whether that succeeded.
+pub(super) fn init_gpu(ze: &LevelZero, emit: &mut Emitter<'_>) -> bool {
     emit.line("loader\tok");
     if let Some(file) = ze.file() {
         emit.fact(LOADER_SECTION, "file", file);
     }
     let result = ze.init(ZE_INIT_FLAG_GPU_ONLY);
     emit.call(LOADER_SECTION, "zeInit(ZE_INIT_FLAG_GPU_ONLY)", result);
-    if result != ZE_RESULT_SUCCESS {
+    result == ZE_RESULT_SUCCESS
+}
+
+/// Runs `check` on every device of every driver, with the device's section, `device <d>.<n>`.
+pub(super) fn each_device(
+    ze: &LevelZero,
+    emit: &mut Emitter<'_>,
+    check: impl Fn(&LevelZero, Driver, Device, &str, &mut Emitter<'_>),
+) {
+    let drivers = match ze.drivers() {
+        Ok(drivers) => drivers,
+        Err(code) => return emit.call(LOADER_SECTION, "zeDriverGet", code),
+    };
+    for (d, driver) in drivers.into_iter().enumerate() {
+        match ze.devices(driver) {
+            Ok(devices) => {
+                for (n, device) in devices.into_iter().enumerate() {
+                    check(ze, driver, device, &format!("device {d}.{n}"), emit);
+                }
+            }
+            Err(code) => emit.call(&format!("driver {d}"), "zeDeviceGet", code),
+        }
+    }
+}
+
+/// Everything after the loader loaded: `zeInit`, every driver and device, then Sysman.
+fn describe_all(ze: &LevelZero, emit: &mut Emitter<'_>) {
+    if !init_gpu(ze, emit) {
         return;
     }
     match ze.drivers() {
@@ -681,6 +716,17 @@ pub fn parse_report(text: &str) -> InfoReport {
     report
 }
 
+/// The `result:` line of a child that did not finish, naming the section it was in; None when it
+/// finished.
+pub(super) fn unfinished(report: &InfoReport, end: &ChildEnd, deadline: Duration) -> Option<String> {
+    let last = report.sections.last().map_or(LOADER_SECTION, |(name, _)| name.as_str());
+    match end {
+        ChildEnd::Killed => Some(format!("killed at the {} s deadline in {last}", deadline.as_secs())),
+        ChildEnd::Ended(reason) => Some(format!("the child ended in {last}: {reason}")),
+        ChildEnd::Finished => None,
+    }
+}
+
 /// The `result:` line, without the prefix.
 fn summary(report: &InfoReport, end: &ChildEnd, deadline: Duration) -> String {
     if let Some(Err(error)) = &report.loader {
@@ -694,11 +740,8 @@ fn summary(report: &InfoReport, end: &ChildEnd, deadline: Duration) -> String {
     if let Some(code) = report.call(LOADER_SECTION, "zeDriverGet").filter(|code| *code != ZE_RESULT_SUCCESS) {
         return format!("error: zeDriverGet returned {}", describe_call(code));
     }
-    let last = report.sections.last().map_or(LOADER_SECTION, |(name, _)| name.as_str());
-    match end {
-        ChildEnd::Killed => return format!("killed at the {} s deadline in {last}", deadline.as_secs()),
-        ChildEnd::Ended(reason) => return format!("the child ended in {last}: {reason}"),
-        ChildEnd::Finished => {}
+    if let Some(line) = unfinished(report, end, deadline) {
+        return line;
     }
     let sysman =
         report.call(SYSMAN_SECTION, "zesInit").map_or_else(|| "not queried".to_owned(), describe_call);
@@ -787,36 +830,18 @@ pub(super) fn format_log(
 /// what it printed into the report.
 #[must_use]
 pub fn enumerate_with(rel_path: &str, argv: &[String], deadline: Duration) -> Produced {
-    let result = run_child_with_env(argv, LOADER_LOG_ENV, deadline, OUTPUT_MAX);
-    if matches!(result.outcome, ChildOutcome::NotFound | ChildOutcome::SpawnFailed(_))
-        && let ChildEnd::Ended(reason) = child_end(&result.outcome, false)
-    {
-        let mut out = skipped(rel_path, format!("the enumeration child: {reason}"));
-        out.status = Status::Failed;
-        return out;
-    }
-    let report = parse_report(&String::from_utf8_lossy(&result.output));
-    let end = child_end(&result.outcome, report.ended);
-    collected(
-        rel_path,
-        format_report(&report, &end, deadline, result.truncated),
-        format!("xe-bug-report {CHILD_ARG} ({LOADER})"),
-    )
+    ENUMERATION.run(rel_path, argv, deadline, |report, end, truncated| {
+        format_report(report, end, deadline, truncated)
+    })
 }
 
 /// The `tools/level-zero.txt` source: runs this executable as the enumeration child.
 #[must_use]
 pub fn level_zero_info(rel_path: &str) -> Vec<Produced> {
-    let Some(executable) = self_executable_path() else {
-        let mut out = skipped(rel_path, "cannot locate the xe-bug-report executable to run the enumeration");
-        out.status = Status::Failed;
-        return vec![out];
-    };
-    vec![enumerate_with(
-        rel_path,
-        &[executable.to_string_lossy().into_owned(), CHILD_ARG.to_owned()],
-        CHILD_DEADLINE,
-    )]
+    match ENUMERATION.self_argv(rel_path) {
+        Ok(argv) => vec![enumerate_with(rel_path, &argv, CHILD_DEADLINE)],
+        Err(out) => vec![out],
+    }
 }
 
 #[cfg(test)]

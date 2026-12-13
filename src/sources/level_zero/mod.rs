@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: MIT
 //! The Level Zero views that run in a child process on Linux and Windows: the enumeration of
-//! drivers, devices and Sysman state ([`info`]) and the metrics check ([`metrics`]), and what they
-//! share with the Linux `--probe` fill: result names and how a child ended.
+//! drivers, devices and Sysman state ([`info`]) and the metrics check ([`metrics`]), how they run
+//! as sources ([`ChildSource`]), and what they share with the Linux `--probe` fill: result names
+//! and how a child ended.
+
+use std::time::Duration;
 
 use crate::bundle::collect::crash_reason;
 use crate::bundle::source::{Produced, Status};
-use crate::procio::ChildOutcome;
-use crate::sys::level_zero::{ZE_RESULT_SUCCESS, ZeResult};
+use crate::procio::{ChildOutcome, run_child_with_env, self_executable_path};
+use crate::sys::level_zero::{LOADER, ZE_RESULT_SUCCESS, ZeResult};
+use crate::units::Bytes;
+
+use info::{InfoReport, parse_report};
 
 pub mod info;
 pub mod metrics;
@@ -83,6 +89,63 @@ pub fn child_end(outcome: &ChildOutcome, ended: bool) -> ChildEnd {
         }
         ChildOutcome::NotFound => ChildEnd::Ended("the executable was not found".to_owned()),
         ChildOutcome::SpawnFailed(error) => ChildEnd::Ended(format!("could not start: {error}")),
+    }
+}
+
+/// A Level Zero child run as a source: this executable started with `arg`.
+#[derive(Debug, Clone, Copy)]
+struct ChildSource {
+    /// The child's name in a failure: "the <name> child".
+    name: &'static str,
+    /// What the child does, in a failure: "to run the <task>".
+    task: &'static str,
+    arg: &'static str,
+    /// Set in the child's environment.
+    env: &'static [(&'static str, &'static str)],
+    /// Largest output kept.
+    output_max: Bytes,
+}
+
+impl ChildSource {
+    /// The command line that runs this executable as the child, or the failed view when the
+    /// executable cannot be located.
+    fn self_argv(&self, rel_path: &str) -> Result<Vec<String>, Produced> {
+        let Some(executable) = self_executable_path() else {
+            let mut out = skipped(
+                rel_path,
+                format!("cannot locate the xe-bug-report executable to run the {}", self.task),
+            );
+            out.status = Status::Failed;
+            return Err(out);
+        };
+        Ok(vec![executable.to_string_lossy().into_owned(), self.arg.to_owned()])
+    }
+
+    /// Runs `argv` as the child with `deadline` and turns what it printed into the view with
+    /// `format`, given the parsed report, how the child ended and whether its output was cut. A
+    /// child that could not start is a failed view.
+    fn run(
+        &self,
+        rel_path: &str,
+        argv: &[String],
+        deadline: Duration,
+        format: impl FnOnce(&InfoReport, &ChildEnd, bool) -> String,
+    ) -> Produced {
+        let result = run_child_with_env(argv, self.env, deadline, self.output_max);
+        if matches!(result.outcome, ChildOutcome::NotFound | ChildOutcome::SpawnFailed(_))
+            && let ChildEnd::Ended(reason) = child_end(&result.outcome, false)
+        {
+            let mut out = skipped(rel_path, format!("the {} child: {reason}", self.name));
+            out.status = Status::Failed;
+            return out;
+        }
+        let report = parse_report(&String::from_utf8_lossy(&result.output));
+        let end = child_end(&result.outcome, report.ended);
+        collected(
+            rel_path,
+            format(&report, &end, result.truncated),
+            format!("xe-bug-report {} ({LOADER})", self.arg),
+        )
     }
 }
 
