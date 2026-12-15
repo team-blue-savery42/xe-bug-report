@@ -657,6 +657,8 @@ fn device_sources(options: &SourceOptions) -> Vec<Source> {
             .group(&device_group(device)),
         );
     }
+    // Saved buffers, not the hardware: a group of its own, so that I/O errors from the device do
+    // not skip them.
     for device in &options.devices {
         let dir_rel = format!("dumps/{}/", device.bdf.dir_name());
         let (dir, bdf, os_path) = (dir_rel.clone(), device.bdf, device.os_path.clone());
@@ -677,7 +679,7 @@ fn device_sources(options: &SourceOptions) -> Vec<Source> {
                 "Device coredumps and the i915 error state the driver captured after a hang or crash.",
             )
             .gate(Gate::Root)
-            .group(&device_group(device))
+            .group(&format!("{}:dumps", device_group(device)))
             .cap(debugfs::DEVCOREDUMP_MAX),
         );
     }

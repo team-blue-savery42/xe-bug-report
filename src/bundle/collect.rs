@@ -6,11 +6,11 @@
 //! helper thread through [`Guard`]; a call that misses its limit is abandoned and opens its group,
 //! so the later sources of that group are skipped instead of hanging too.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::archive::zip::valid_entry_name;
@@ -101,6 +101,9 @@ pub fn collect(
     collect_with_limit(sources, options, sink, checkpoint, FILE_READ_LIMIT)
 }
 
+/// The bounded file read; tests substitute one that fails.
+type ReadFile = fn(&Path, Bytes, Keep) -> ReadResult;
+
 /// [`collect`] with an explicit limit for one guarded read (tests shorten it).
 fn collect_with_limit(
     sources: Arc<[Source]>,
@@ -109,6 +112,18 @@ fn collect_with_limit(
     checkpoint: &mut Checkpoint<'_>,
     read_limit: Duration,
 ) -> Result<Vec<Artifact>, Error> {
+    collect_reading(sources, options, sink, checkpoint, read_limit, read_file_bounded)
+}
+
+/// [`collect_with_limit`] reading files through `read_file`.
+fn collect_reading(
+    sources: Arc<[Source]>,
+    options: &CollectOptions,
+    sink: &mut Sink<'_>,
+    checkpoint: &mut Checkpoint<'_>,
+    read_limit: Duration,
+    read_file: ReadFile,
+) -> Result<Vec<Artifact>, Error> {
     let count = sources.len();
     let mut collector = Collector {
         options,
@@ -116,6 +131,8 @@ fn collect_with_limit(
         checkpoint,
         sources,
         guard: Arc::new(Guard::new(read_limit)),
+        io_errors: Arc::new(IoErrors::default()),
+        read_file,
         read_limit,
         artifacts: Vec::new(),
         written: RESERVED_ENTRIES.iter().map(|name| (*name).to_owned()).collect(),
@@ -377,14 +394,90 @@ fn read_timeout_reason(limit: Duration) -> String {
 }
 
 /// The status and reason of a source whose guarded call failed. `partial`: some of the source was
-/// already collected, so an open group truncates it instead of skipping it.
-fn hang_outcome(hang: Hang, limit: Duration, partial: bool) -> (Status, String) {
+/// already collected, so an open group truncates it instead of skipping it. `open_reason` replaces
+/// the timeout wording for a group that repeated I/O errors opened.
+fn hang_outcome(hang: Hang, limit: Duration, partial: bool, open_reason: Option<&str>) -> (Status, String) {
     match hang {
-        Hang::GroupOpen => {
-            (if partial { Status::Truncated } else { Status::Skipped }, earlier_read_reason(limit))
-        }
+        Hang::GroupOpen => (
+            if partial { Status::Truncated } else { Status::Skipped },
+            open_reason.map_or_else(|| earlier_read_reason(limit), str::to_owned),
+        ),
         Hang::TimedOut => (Status::TimedOut, read_timeout_reason(limit)),
         Hang::Panicked => (Status::Failed, "error: the read panicked".to_owned()),
+    }
+}
+
+/// Failed reads of a device group that open it: a device that keeps answering with I/O errors is
+/// gone or wedged, and every further read would fail the same way.
+const IO_ERROR_LIMIT: u32 = 3;
+
+/// Whether a read failed the way a device that stopped answering does. Unix errnos only: the same
+/// numbers mean other things in Windows error codes.
+///
+/// `ENODEV` counts only when `enodev` is set. The collector's own reads are sysfs attributes,
+/// where it means the device is gone. The builtins also read driver files for hardware the device
+/// lacks (the eDP and PSR files of a GPU without eDP), which answer `ENODEV` on a healthy GPU.
+#[cfg(unix)]
+#[must_use]
+fn is_device_io_error(os_error: Option<i32>, enodev: bool) -> bool {
+    use crate::sys::unix::{EIO, ENODEV, ENXIO, ETIMEDOUT};
+    os_error.is_some_and(|code| matches!(code, EIO | ETIMEDOUT | ENXIO) || (enodev && code == ENODEV))
+}
+
+#[cfg(not(unix))]
+#[must_use]
+fn is_device_io_error(_os_error: Option<i32>, _enodev: bool) -> bool {
+    false
+}
+
+/// Counts the consecutive reads of each device group that failed with an I/O error and opens the
+/// group at [`IO_ERROR_LIMIT`]; a read that succeeds starts the count again. Shared between the collector and the readers of the builtins, which read on
+/// helper threads.
+#[derive(Debug, Default)]
+struct IoErrors {
+    state: Mutex<IoErrorState>,
+}
+
+#[derive(Debug, Default)]
+struct IoErrorState {
+    counts: HashMap<String, u32>,
+    /// Why each group that was opened here was opened.
+    reasons: HashMap<String, String>,
+}
+
+impl IoErrors {
+    fn lock(&self) -> MutexGuard<'_, IoErrorState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts `read` when it is a device I/O error of a `device:` group (see [`is_device_io_error`]
+    /// for `enodev`); opens the group at the limit.
+    fn note(&self, guard: &Guard, group: &str, read: &ReadResult, enodev: bool) {
+        if !group.starts_with("device:") {
+            return;
+        }
+        if read.outcome == ReadOutcome::Read {
+            self.lock().counts.remove(group);
+            return;
+        }
+        if read.outcome != ReadOutcome::Failed || !is_device_io_error(read.os_error, enodev) {
+            return;
+        }
+        let mut state = self.lock();
+        let count = state.counts.entry(group.to_owned()).or_insert(0);
+        *count += 1;
+        if *count == IO_ERROR_LIMIT {
+            state.reasons.insert(
+                group.to_owned(),
+                format!("the device stopped answering: {IO_ERROR_LIMIT} reads failed with I/O errors"),
+            );
+            guard.open(group);
+        }
+    }
+
+    /// Why the group was opened by I/O errors, if it was.
+    fn reason(&self, group: &str) -> Option<String> {
+        self.lock().reasons.get(group).cloned()
     }
 }
 
@@ -392,6 +485,8 @@ fn hang_outcome(hang: Hang, limit: Duration, partial: bool) -> (Status, String) 
 /// open or hung group yields [`ReadOutcome::Failed`] instead of blocking.
 struct GuardedReader {
     guard: Arc<Guard>,
+    io_errors: Arc<IoErrors>,
+    read_file: ReadFile,
     group: String,
     limit: Duration,
 }
@@ -399,11 +494,15 @@ struct GuardedReader {
 impl Reader for GuardedReader {
     fn read(&self, path: &Path, max: Bytes, keep: Keep) -> ReadResult {
         let path = path.to_path_buf();
-        match run_guarded(&self.guard, &self.group, self.limit, move || read_file_bounded(&path, max, keep)) {
-            Ok(result) => result,
+        let read_file = self.read_file;
+        match run_guarded(&self.guard, &self.group, self.limit, move || read_file(&path, max, keep)) {
+            Ok(result) => {
+                self.io_errors.note(&self.guard, &self.group, &result, false);
+                result
+            }
             Err(hang) => ReadResult {
                 outcome: ReadOutcome::Failed,
-                error: hang_outcome(hang, self.limit, false).1,
+                error: hang_outcome(hang, self.limit, false, self.io_errors.reason(&self.group).as_deref()).1,
                 ..ReadResult::default()
             },
         }
@@ -513,6 +612,8 @@ struct Collector<'s, 't> {
     checkpoint: &'s mut Checkpoint<'t>,
     sources: Arc<[Source]>,
     guard: Arc<Guard>,
+    io_errors: Arc<IoErrors>,
+    read_file: ReadFile,
     read_limit: Duration,
     artifacts: Vec<Artifact>,
     /// Entry names already given to the sink.
@@ -604,7 +705,7 @@ impl Collector<'_, '_> {
                     return vec![artifact];
                 }
                 Err(hang) => {
-                    (artifact.status, artifact.reason) = hang_outcome(hang, self.read_limit, false);
+                    (artifact.status, artifact.reason) = self.hang_outcome(&source.group, hang, false);
                     return vec![artifact];
                 }
             }
@@ -714,7 +815,7 @@ impl Collector<'_, '_> {
     fn handle_file(&mut self, source: &Source, path: &Path) -> Vec<Artifact> {
         let mut artifact = make_artifact(source);
         match self.guarded_read(&source.group, path, read_limit_of(source), source.keep) {
-            Err(hang) => (artifact.status, artifact.reason) = hang_outcome(hang, self.read_limit, false),
+            Err(hang) => (artifact.status, artifact.reason) = self.hang_outcome(&source.group, hang, false),
             Ok(read) => self.apply_read(&mut artifact, source, read),
         }
         vec![artifact]
@@ -723,7 +824,15 @@ impl Collector<'_, '_> {
     /// A bounded read through the guard group of `group`.
     fn guarded_read(&self, group: &str, path: &Path, max: Bytes, keep: Keep) -> Result<ReadResult, Hang> {
         let path = path.to_path_buf();
-        run_guarded(&self.guard, group, self.read_limit, move || read_file_bounded(&path, max, keep))
+        let read_file = self.read_file;
+        let read = run_guarded(&self.guard, group, self.read_limit, move || read_file(&path, max, keep))?;
+        self.io_errors.note(&self.guard, group, &read, true);
+        Ok(read)
+    }
+
+    /// [`hang_outcome`] for a call in `group`, with the reason I/O errors opened it, if they did.
+    fn hang_outcome(&self, group: &str, hang: Hang, partial: bool) -> (Status, String) {
+        hang_outcome(hang, self.read_limit, partial, self.io_errors.reason(group).as_deref())
     }
 
     /// Turns the outcome of a file read into the artifact's status.
@@ -774,7 +883,7 @@ impl Collector<'_, '_> {
                 return vec![artifact.with(Status::Skipped, "not present")];
             }
             Err(hang) => {
-                (artifact.status, artifact.reason) = hang_outcome(hang, self.read_limit, false);
+                (artifact.status, artifact.reason) = self.hang_outcome(&source.group, hang, false);
                 return vec![artifact];
             }
         };
@@ -871,7 +980,7 @@ impl Collector<'_, '_> {
                     }
                 }
                 Err(hang) => {
-                    tally.stop = Some(hang_outcome(hang, self.read_limit, tally.files > 0));
+                    tally.stop = Some(self.hang_outcome(&source.group, hang, tally.files > 0));
                     return;
                 }
             }
@@ -898,7 +1007,7 @@ impl Collector<'_, '_> {
                 Ok(Some(kind)) => kind,
                 Ok(None) => continue,
                 Err(hang) => {
-                    tally.stop = Some(hang_outcome(hang, self.read_limit, tally.files > 0));
+                    tally.stop = Some(self.hang_outcome(&source.group, hang, tally.files > 0));
                     return;
                 }
             };
@@ -925,7 +1034,7 @@ impl Collector<'_, '_> {
         let read = match self.guarded_read(&source.group, path, read_limit_of(source), source.keep) {
             Ok(read) => read,
             Err(hang) => {
-                tally.stop = Some(hang_outcome(hang, self.read_limit, tally.files > 0));
+                tally.stop = Some(self.hang_outcome(&source.group, hang, tally.files > 0));
                 return;
             }
         };
@@ -1007,7 +1116,7 @@ impl Collector<'_, '_> {
                 return artifact.with(Status::TimedOut, overran(source.timeout));
             }
             Err(hang) => {
-                (artifact.status, artifact.reason) = hang_outcome(hang, self.read_limit, false);
+                (artifact.status, artifact.reason) = self.hang_outcome(&source.group, hang, false);
                 return artifact;
             }
         };
@@ -1187,6 +1296,8 @@ impl Collector<'_, '_> {
             guard: Arc::clone(&self.guard),
             group: source.group.clone(),
             limit: self.read_limit,
+            io_errors: Arc::clone(&self.io_errors),
+            read_file: self.read_file,
         };
         let sources = Arc::clone(&self.sources);
         // A guard of its own: a hung producer must not stop the other builtins of its group.
