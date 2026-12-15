@@ -7,6 +7,7 @@
 //! [`kmsg_during_source`].
 
 pub mod activity;
+pub mod container;
 pub mod coredump;
 pub mod debugfs;
 pub mod devcd_index;
@@ -31,6 +32,7 @@ pub mod platform;
 pub mod pmt;
 pub mod probes;
 pub mod process;
+pub mod rootfs;
 pub mod runtime;
 pub mod selinux;
 pub mod session;
@@ -859,7 +861,7 @@ fn process_sources(options: &SourceOptions) -> Vec<Source> {
                     process::process_report(reader, Path::new("/"), &Path::new("/proc").join(pid.to_string()), &path)
                 },
                 Profile::Minimal,
-                "GPU device nodes, libraries, runtime environment and thread wait states of a process (--pid).",
+                "GPU device nodes, container context, libraries, runtime environment and thread wait states of a process (--pid).",
             )
             .gate(Gate::Root)
             .timeout(PROCESS_TIMEOUT)

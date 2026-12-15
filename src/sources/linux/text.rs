@@ -344,10 +344,14 @@ pub fn describe_window(window: Duration) -> String {
 
 /// The PRETTY_NAME value of an os-release file, unquoted; the last non-empty one wins.
 pub fn parse_pretty_name(os_release: &str) -> Option<String> {
-    const KEY: &str = "PRETTY_NAME=";
+    parse_os_release_value(os_release, "PRETTY_NAME")
+}
+
+/// The value of `key` in an os-release file, unquoted; the last non-empty one wins.
+pub fn parse_os_release_value(os_release: &str, key: &str) -> Option<String> {
     let mut found = None;
     for line in os_release.split('\n') {
-        let Some(value) = trim(line).strip_prefix(KEY) else {
+        let Some(value) = trim(line).strip_prefix(key).and_then(|rest| rest.strip_prefix('=')) else {
             continue;
         };
         let bytes = value.as_bytes();

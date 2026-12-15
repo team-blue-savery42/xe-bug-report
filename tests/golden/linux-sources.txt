@@ -55,7 +55,7 @@ default  root           system/drm-clients.txt                       Processes t
 default  -              system/display-session.txt                   Login sessions (type, desktop, seat, state) and the process that holds DRM master on each GPU.
 default  -              system/gpu-activity.txt                      Two readings 2 s apart: each GT's frequency, idle residency and throttle reasons, and each client's engine use.
 default  root           system/igsc.txt                              GSC firmware, firmware data and option ROM versions of each discrete GPU.
-minimal  root           processes/4242/                              GPU device nodes, libraries, runtime environment and thread wait states of a process (--pid).
+minimal  root           processes/4242/                              GPU device nodes, container context, libraries, runtime environment and thread wait states of a process (--pid).
 default  -              pci/lspci-nn.txt                             PCI devices with numeric ids.
 default  -              pci/lspci-tree.txt                           PCI topology as a tree.
 minimal  -              pci/0000-03-00.0/link-chain.txt              Link speed, width, error counters and power state of the GPU and every bridge above it.

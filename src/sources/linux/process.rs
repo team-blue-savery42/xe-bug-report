@@ -2,11 +2,13 @@
 //! `--pid`: what a process that uses the GPU has loaded, how its GPU runtime is configured and
 //! where its threads wait.
 //!
-//! Four files per process under `processes/<pid>/`: `status.txt` (command name, state, thread
+//! Five files per process under `processes/<pid>/`: `status.txt` (command name, state, thread
 //! count and the state and kernel wait channel of each thread), `gpu-fds.txt` (the DRM device
-//! nodes it has open), `environment.txt` (the variables of the allowlist `system/env.txt` uses,
-//! nothing else) and `libraries.txt` (the GPU runtime libraries mapped into it). The command line is never read: it can hold file names, project
-//! names or credentials; the command name (`comm`) is enough to tell the processes apart.
+//! nodes it has open), `container.txt` (whether it runs in another mount namespace and what that
+//! root holds), `environment.txt` (the variables of the allowlist `system/env.txt` uses,
+//! nothing else) and `libraries.txt` (the GPU runtime libraries mapped into it). The command line
+//! is never read: it can hold file names, project names or credentials; the command name (`comm`)
+//! is enough to tell the processes apart.
 //!
 //! `/proc/<pid>/environ` and `/proc/<pid>/maps` are readable by the process's own user and root
 //! only. `maps` and `environ` take the process's memory map lock, which a process stuck in the
@@ -18,6 +20,7 @@ use std::path::Path;
 use crate::bundle::source::{Gate, Produced, ReadOutcome, ReadResult, Reader, Status};
 use crate::units::Bytes;
 
+use super::container;
 use super::debugfs::{collected, needs_text, read_head, skipped};
 use super::gpu_fds;
 use super::runtime::is_runtime_library;
@@ -235,6 +238,7 @@ pub fn process_report(reader: &dyn Reader, root: &Path, proc_dir: &Path, dir: &s
     vec![
         status_report(reader, proc_dir, &format!("{dir}status.txt")),
         gpu_fds_report(root, proc_dir, &format!("{dir}gpu-fds.txt"), gpu_fds::char_rdev),
+        container::container_report(reader, root, proc_dir, &format!("{dir}container.txt")),
         environment_report(reader, proc_dir, &format!("{dir}environment.txt")),
         libraries_report(reader, proc_dir, &format!("{dir}libraries.txt")),
     ]

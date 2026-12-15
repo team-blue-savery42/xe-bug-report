@@ -166,7 +166,7 @@ Options:
       --json               Print the result as JSON
       --xpu-smi <path>     The xpu-smi executable (default: xpu-smi on PATH, then next to xe-bug-report)
       --timeout <seconds>  Seconds for the whole run (default: 600, 0 disables the deadline)
-      --pid <pid,...>      Processes to describe: DRM device nodes open, GPU libraries mapped, GPU environment, thread states (Linux; comma-separated)
+      --pid <pid,...>      Processes to describe: DRM device nodes open, container context, GPU libraries mapped, GPU environment, thread states (Linux; comma-separated)
       --probe              Check that each GPU completes a small memory fill; submits work to the GPU (Linux)
       --ignore-gpu-state   Read every GPU even when the kernel log says it is failed or wedged (Linux)
       --attach <path>      A file or directory to include under attachments/ (repeatable; text is redacted, binary files are not)
@@ -276,7 +276,15 @@ Details of the options:
   (command name, state, thread count, and the state and kernel wait channel of each thread, at most
   256), `gpu-fds.txt` (each open descriptor that is a DRM device node: the quoted path the process sees, its
   `major:minor` and the host `/dev/dri` node with the same number, flagged `name differs from host
-  node` when the names differ, as after a container `--device` remap), `environment.txt` (its GPU
+  node` when the names differ, as after a container `--device` remap), `container.txt` (whether its
+  mount namespace differs from the tool's; if it does, the `PRETTY_NAME` and `VERSION_ID` of the
+  os-release file of its root, its GPU packages from the dpkg database or `rpm database not read`,
+  the GPU Python distributions in `site-packages` and `dist-packages` under `/usr`, `/usr/local`,
+  `/opt/*` (virtual environments, conda), `/opt/conda/envs/*` and the prefix of the process's own
+  interpreter, read from the link text of `/proc/<pid>/exe` (`torch`, `vllm`,
+  `intel_extension_for_pytorch` and the like, by name, version and the prefix it was found in), the `/dev/dri` entries it sees
+  and `all capabilities` when its effective capability set is complete; read from
+  `/proc/<pid>/root` with the container's own links resolved against it, nothing is run inside the container; a process that was only `chroot`ed, in the same mount namespace, is reported as the same as the tool), `environment.txt` (its GPU
   runtime variables, by the same allowlist as `system/env.txt`) and `libraries.txt` (the GPU runtime
   libraries mapped into it, from `/proc/<pid>/maps`). Device nodes are matched by their number and
   never opened. A process that is not running is an error that names it. Another user's process
@@ -525,7 +533,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | default | - | `system/display-session.txt` | Login sessions (type, desktop, seat, state) and the process that holds DRM master on each GPU. |
 | default | - | `system/gpu-activity.txt` | Two readings 2 s apart: each GT's frequency, idle residency and throttle reasons, and each client's engine use. |
 | default | root | `system/igsc.txt` | GSC firmware, firmware data and option ROM versions of each discrete GPU. |
-| minimal | root | `processes/<pid>/` | GPU device nodes, libraries, runtime environment and thread wait states of a process (--pid). |
+| minimal | root | `processes/<pid>/` | GPU device nodes, container context, libraries, runtime environment and thread wait states of a process (--pid). |
 | default | - | `pci/lspci-nn.txt` | PCI devices with numeric ids. |
 | default | - | `pci/lspci-tree.txt` | PCI topology as a tree. |
 | minimal | - | `pci/<dev>/link-chain.txt` | Link speed, width, error counters and power state of the GPU and every bridge above it. |
@@ -1151,7 +1159,7 @@ Never collected, with or without `--no-redact`:
 - environment variables outside an allowlist of GPU runtime and locale variables (plus `PATH` on
   Windows); on Linux, a name that looks like a credential is dropped even then. The same allowlist
   applies to the environment of a `--pid` process;
-- the command line of a `--pid` process: only its command name (`comm`) is recorded;
+- the command line and working directory of a `--pid` process: only its command name (`comm`) is recorded, and nothing is run inside its container;
 - Windows crash dumps: they are listed, not copied;
 - the user-interface text, module lists, application paths and machine name of WER reports.
 
@@ -1224,7 +1232,7 @@ xe-bug-report-20261110T163000Z.zip
              probe.txt, the --probe result (Linux);
              driver and device listings (Windows)
   pci/       lspci output per GPU and upstream bridge (Linux)
-  processes/ <pid>/ status, DRM nodes, GPU environment and GPU libraries of each --pid process (Linux)
+  processes/ <pid>/ status, DRM nodes, container context, GPU environment and GPU libraries of each --pid process (Linux)
   dumps/     <dev>/ device coredumps and raw firmware crash logs (Linux);
              crash dump listings (Windows)
   packages/  installed GPU stack packages, or the driver list (Windows)

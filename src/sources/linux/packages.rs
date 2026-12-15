@@ -61,6 +61,13 @@ pub const PKG_KEEP: &[&str] = &[
     "vfio",
 ];
 
+/// Whether a package name is GPU-related by [`PKG_KEEP`] (case-insensitive).
+#[must_use]
+pub fn is_gpu_package(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    PKG_KEEP.iter().any(|needle| name.contains(needle))
+}
+
 /// Size cap of the GPU-related lines of `/var/log/dpkg.log`.
 const DPKG_LOG_MAX: Bytes = Bytes::mib(1);
 /// Size cap of `/var/log/apt/history.log`.

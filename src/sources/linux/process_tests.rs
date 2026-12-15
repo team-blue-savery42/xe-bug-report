@@ -69,6 +69,8 @@ fn fake_process(root: &Path) {
     );
     put(root, "maps", MAPS);
     std::fs::create_dir_all(root.join("fd")).unwrap();
+    std::fs::create_dir_all(root.join("ns")).unwrap();
+    std::os::unix::fs::symlink("mnt:[4026531841]", root.join("ns/mnt")).unwrap();
     put(root, "task/42/stat", "42 (app) S 1 42 42");
     put(root, "task/42/wchan", "0");
     put(root, "task/43/stat", "43 (ze worker) D 1 42 42");
@@ -87,6 +89,7 @@ fn a_readable_process_gives_three_files() {
         [
             "processes/42/status.txt",
             "processes/42/gpu-fds.txt",
+            "processes/42/container.txt",
             "processes/42/environment.txt",
             "processes/42/libraries.txt"
         ]
@@ -100,9 +103,9 @@ fn a_readable_process_gives_three_files() {
     );
     let fds = data_text(&produced[1].data);
     assert!(fds.starts_with("fd path major:minor host-node\n(no DRM device node is open)\n"), "{fds}");
-    let environment = data_text(&produced[2].data);
+    let environment = data_text(&produced[3].data);
     assert_eq!(environment, "NEO_CACHE_DIR=<path>\nZE_AFFINITY_MASK=0\n");
-    let libraries = data_text(&produced[3].data);
+    let libraries = data_text(&produced[4].data);
     assert!(libraries.starts_with("/usr/lib/libze_loader.so.1.32.0\n"), "{libraries}");
     // The command line is never read.
     let asked = reader.asked.lock().unwrap();
@@ -119,11 +122,13 @@ fn a_process_without_gpu_libraries_or_variables_says_so() {
     put(dir.path(), "environ", "PATH=/usr/bin\0");
     put(dir.path(), "maps", "7f00-7f01 r-xp 00000000 103:02 9 /usr/lib/libc.so.6\n");
     std::fs::create_dir_all(dir.path().join("fd")).unwrap();
+    std::fs::create_dir_all(dir.path().join("ns")).unwrap();
+    std::os::unix::fs::symlink("mnt:[1]", dir.path().join("ns/mnt")).unwrap();
     let produced = process_report(&FsReader::default(), dir.path(), dir.path(), "processes/7/");
     assert_eq!(data_text(&produced[0].data).lines().next(), Some("comm: "));
     assert!(data_text(&produced[0].data).contains("(the thread list could not be read)"));
-    assert_eq!(data_text(&produced[2].data), "(no GPU runtime variables set)\n");
-    assert_eq!(data_text(&produced[3].data), "(no GPU runtime library is mapped)\n");
+    assert_eq!(data_text(&produced[3].data), "(no GPU runtime variables set)\n");
+    assert_eq!(data_text(&produced[4].data), "(no GPU runtime library is mapped)\n");
 }
 
 /// Denies `environ`, `maps` and `wchan`, as the kernel does for another user's process.
@@ -147,7 +152,19 @@ impl Reader for OtherUser {
 fn another_users_process_records_why_per_file() {
     let dir = tempfile::tempdir().unwrap();
     fake_process(dir.path());
+    // The kernel denies `fd` and `ns` of another user's process; as root they cannot be denied.
+    let unprivileged = crate::sys::unix::euid() != 0;
+    let locked = ["fd", "ns"].map(|name| dir.path().join(name));
+    let set_mode = |mode| {
+        for path in &locked {
+            std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+        }
+    };
+    if unprivileged {
+        set_mode(0);
+    }
     let produced = process_report(&OtherUser(FsReader::default()), dir.path(), dir.path(), "processes/42/");
+    set_mode(0o755);
     assert_eq!(produced[0].status, Status::Collected);
     let status = data_text(&produced[0].data);
     assert!(status.contains("43 D ?\n"), "{status}");
@@ -155,7 +172,7 @@ fn another_users_process_records_why_per_file() {
         status.contains("(wait channels denied; needs root (or the user that owns the process))"),
         "{status}"
     );
-    for denied in &produced[2..] {
+    for denied in &produced[if unprivileged { 1 } else { 3 }..] {
         assert_eq!(denied.status, Status::Skipped);
         assert_eq!(denied.reason, "needs root (or the user that owns the process)");
         assert!(denied.data.is_empty());
@@ -166,7 +183,7 @@ fn another_users_process_records_why_per_file() {
 fn an_exited_process_is_skipped_not_failed() {
     let dir = tempfile::tempdir().unwrap();
     let produced = process_report(&FsReader::default(), dir.path(), &dir.path().join("gone"), "processes/9/");
-    assert_eq!(produced.len(), 4);
+    assert_eq!(produced.len(), 5);
     for item in produced {
         assert_eq!(item.status, Status::Skipped, "{item:?}");
         assert_eq!(item.reason, "the process has exited");
