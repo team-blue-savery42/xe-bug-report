@@ -105,6 +105,40 @@ pub trait DeviceGate: Send + Sync + std::fmt::Debug {
     fn verdict(&self, touch: Touch) -> Option<String>;
 }
 
+/// The gate of a run whose GPU states could not be determined (the detection hung or failed): it
+/// blocks every source that goes through a GPU, since a hang is the likely cause.
+#[derive(Debug)]
+pub struct UndecidedGate {
+    why: String,
+}
+
+impl UndecidedGate {
+    /// `why` completes "GPU state detection ...": "failed", "did not finish within 35 s".
+    #[must_use]
+    pub fn new(why: impl Into<String>) -> Self {
+        Self { why: why.into() }
+    }
+}
+
+impl DeviceGate for UndecidedGate {
+    fn refresh(&self) {}
+
+    fn verdict(&self, touch: Touch) -> Option<String> {
+        let why = &self.why;
+        match touch {
+            Touch::None => None,
+            Touch::Driver(_) => Some(format!(
+                "not read: GPU state detection {why}; reading through the driver can hang or crash the host \
+                 (--ignore-gpu-state reads it anyway)"
+            )),
+            Touch::AllGpus => Some(format!(
+                "not run: GPU state detection {why}; it opens every GPU, which can hang or crash the host \
+                 (--ignore-gpu-state runs it anyway)"
+            )),
+        }
+    }
+}
+
 /// Whether a source is redacted as text or written as-is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Content {

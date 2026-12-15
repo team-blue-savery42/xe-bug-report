@@ -336,6 +336,7 @@ fn run(args: &Args) -> i32 {
         options,
         rules: if args.no_redact { Rules::none() } else { Rules::default() },
         deadline,
+        ignore_gpu_state: args.ignore_gpu_state,
     };
     log::debug!(
         "output: {}, redact: {}, json: {}",

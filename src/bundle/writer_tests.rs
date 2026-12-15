@@ -9,7 +9,8 @@ use serde_json::Value;
 
 use super::*;
 use crate::archive::local::local_entries;
-use crate::bundle::source::Profile;
+use crate::bundle::source::{Profile, Touch};
+use crate::pci::PciAddress;
 use crate::procio::find_in_path;
 
 fn request(output: &Path) -> BundleRequest {
@@ -18,6 +19,7 @@ fn request(output: &Path) -> BundleRequest {
         options: SourceOptions { profile: Profile::Default, ..SourceOptions::default() },
         rules: redact::Rules::none(),
         deadline: None,
+        ignore_gpu_state: false,
     }
 }
 
@@ -353,4 +355,133 @@ fn leftovers_include_the_partial_archive() {
     remove_partial(&output);
     assert!(!partial_path(&output).exists());
     remove_partial(&output);
+}
+
+/// Fails `bad` for the sources that go through its driver and nothing else.
+#[derive(Debug)]
+struct FailsOne {
+    bad: PciAddress,
+}
+
+impl DeviceGate for FailsOne {
+    fn refresh(&self) {}
+
+    fn verdict(&self, touch: Touch) -> Option<String> {
+        matches!(touch, Touch::Driver(bdf) if bdf == self.bad)
+            .then(|| format!("not read: GPU {} is failed", self.bad))
+    }
+}
+
+#[test]
+fn a_gate_skips_the_sources_of_a_failed_gpu_in_the_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let output = tmp.path().join("bundle.zip");
+    fs::write(tmp.path().join("one.txt"), "hello\n").unwrap();
+    let bad = PciAddress::parse("0000:03:00.0").unwrap();
+    let good = PciAddress::parse("0000:04:00.0").unwrap();
+    let file = |rel: &str, touch: Touch| {
+        Source::file(rel, tmp.path().join("one.txt"), Profile::Minimal, "t").touches(touch)
+    };
+    let table: Arc<[Source]> = vec![
+        file("devices/0000-03-00.0/a.txt", Touch::Driver(bad)),
+        file("devices/0000-04-00.0/a.txt", Touch::Driver(good)),
+        file("system/plain.txt", Touch::None),
+    ]
+    .into();
+    let gate: Arc<dyn DeviceGate> = Arc::new(FailsOne { bad });
+    write_bundle_with_gate(&request(&output), table, Some(gate)).unwrap();
+
+    let Some(manifest) = manifest_of(&output) else { return };
+    let seen: Vec<(&str, &str, Option<&str>)> = manifest["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["path"].as_str().unwrap(), s["status"].as_str().unwrap(), s["reason"].as_str()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("devices/0000-03-00.0/a.txt", "skipped", Some("not read: GPU 0000:03:00.0 is failed")),
+            ("devices/0000-04-00.0/a.txt", "collected", None),
+            ("system/plain.txt", "collected", None),
+        ]
+    );
+}
+
+fn blocked_table(dir: &Path) -> Arc<[Source]> {
+    fs::write(dir.join("one.txt"), "hello\n").unwrap();
+    let gpu = PciAddress::parse("0000:03:00.0").unwrap();
+    let file = |rel: &str, touch: Touch| {
+        Source::file(rel, dir.join("one.txt"), Profile::Minimal, "t").touches(touch)
+    };
+    vec![
+        file("devices/d/a.txt", Touch::Driver(gpu)),
+        file("tools/all.txt", Touch::AllGpus),
+        file("system/plain.txt", Touch::None),
+    ]
+    .into()
+}
+
+#[test]
+fn a_detection_that_hangs_blocks_every_source_that_goes_through_a_gpu() {
+    let tmp = tempfile::tempdir().unwrap();
+    let output = tmp.path().join("bundle.zip");
+    let request = request(&output);
+    let hang = |_: &SourceOptions, _: bool| -> Option<Arc<dyn DeviceGate>> {
+        std::thread::sleep(Duration::from_secs(5));
+        None
+    };
+    let (gate, note) = detect_gate(&request, Duration::from_millis(50), hang);
+    assert_eq!(note, Some("GPU state: detection timed out"));
+    let result = write_archive(&request, blocked_table(tmp.path()), gate, note).unwrap();
+
+    let reasons: Vec<(Status, &str)> =
+        result.artifacts.iter().map(|a| (a.status, a.reason.as_str())).collect();
+    assert_eq!(
+        reasons,
+        [
+            (
+                Status::Skipped,
+                "not read: GPU state detection did not finish within 0 s; reading through the driver can hang or \
+                 crash the host (--ignore-gpu-state reads it anyway)"
+            ),
+            (
+                Status::Skipped,
+                "not run: GPU state detection did not finish within 0 s; it opens every GPU, which can hang or \
+                 crash the host (--ignore-gpu-state runs it anyway)"
+            ),
+            (Status::Collected, ""),
+        ]
+    );
+    let lines: Vec<&str> = result.results.iter().flat_map(|r| r.lines.iter().map(String::as_str)).collect();
+    assert!(lines.contains(&"GPU state: detection timed out"), "{lines:?}");
+    if let Some(results) = entry_text(&output, "results.txt") {
+        assert!(results.contains("GPU state: detection timed out"), "{results}");
+    }
+}
+
+#[test]
+fn a_detection_that_panics_is_a_failure_and_blocks_alike() {
+    let tmp = tempfile::tempdir().unwrap();
+    let request = request(&tmp.path().join("bundle.zip"));
+    let panics = |_: &SourceOptions, _: bool| -> Option<Arc<dyn DeviceGate>> { panic!("detection broke") };
+    let (gate, note) = detect_gate(&request, Duration::from_secs(5), panics);
+    assert_eq!(note, Some("GPU state: detection failed"));
+    let gate = gate.unwrap();
+    let reason = gate.verdict(Touch::AllGpus).unwrap();
+    assert!(reason.starts_with("not run: GPU state detection failed;"), "{reason}");
+    assert!(gate.verdict(Touch::Driver(PciAddress::parse("0000:03:00.0").unwrap())).is_some());
+    assert_eq!(gate.verdict(Touch::None), None);
+}
+
+#[test]
+fn a_detection_that_answers_is_used_as_it_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let request = request(&tmp.path().join("bundle.zip"));
+    let (gate, note) = detect_gate(&request, Duration::from_secs(5), |_, ignore| {
+        assert!(!ignore);
+        None
+    });
+    assert!(gate.is_none());
+    assert_eq!(note, None);
 }

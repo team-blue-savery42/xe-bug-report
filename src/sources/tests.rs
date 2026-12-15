@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::*;
-use crate::bundle::source::{Keep, ReadOutcome, ReadResult, Reader, Spec, Status};
+use crate::bundle::source::{Keep, ReadOutcome, ReadResult, Reader, Spec, Status, Touch};
 
 const PATH_A: &str = "/sys/devices/pci0000:00/0000:00:01.0/0000:01:00.0/0000:02:01.0/0000:03:00.0";
 const PATH_B: &str = "/sys/devices/pci0000:80/0000:80:01.0/0000:84:00.0";
@@ -826,6 +826,66 @@ fn each_process_gets_a_guarded_directory_of_its_own() {
     let order = paths(&sources);
     let at = |p: &str| order.iter().position(|q| q == p).unwrap();
     assert!(at("processes/42/") < at("processes/7/"));
+}
+
+/// What the device gate is told each row goes through, by path. A row of a device names that
+/// device's own address.
+fn expected_touch(path: &str) -> Touch {
+    let own = [ADDR_A, ADDR_B].into_iter().find(|bdf| {
+        ["devices", "dumps"].iter().any(|dir| path.starts_with(&format!("{dir}/{}/", bdf.dir_name())))
+    });
+    let any_gpu = ["tools/clinfo", "tools/vainfo", "tools/vpl-inspect", "tools/vulkaninfo", "tools/eglinfo"]
+        .iter()
+        .chain(&["tools/sycl-ls", "tools/intel_gpu_top", "tools/level-zero", "tools/opencl-build"])
+        .any(|prefix| path.starts_with(prefix));
+    let driver_row = ["sysfs/", "display.txt", "debugfs/", "guc-log/", "ras-counters.json"]
+        .iter()
+        .any(|tail| path.ends_with(tail))
+        || path.contains("pmt-crashlog");
+    if let Some(bdf) = own.filter(|_| driver_row) {
+        Touch::Driver(bdf)
+    } else if any_gpu
+        || [
+            "system/drm-clients.txt",
+            "system/gpu-activity.txt",
+            "system/platform-devices.txt",
+            "devices/probe.txt",
+        ]
+        .contains(&path)
+        || (path.starts_with("xpu-smi/") && path != "xpu-smi/version.txt")
+    {
+        Touch::AllGpus
+    } else {
+        Touch::None
+    }
+}
+
+#[test]
+fn the_rows_that_go_through_a_gpu_say_so() {
+    let o = SourceOptions { probe: true, ..options(Profile::Full, 5) };
+    let sources = sources_with(&o, &ALL_TOOLS);
+    for source in &sources {
+        assert_eq!(source.touch, expected_touch(&source.rel_path), "{}", source.rel_path);
+    }
+    // Both devices have driver rows, each tagged with its own address.
+    for (dir, bdf) in [("0000-03-00.0", ADDR_A), ("0000-84-00.0", ADDR_B)] {
+        assert_eq!(find(&sources, &format!("devices/{dir}/debugfs/")).touch, Touch::Driver(bdf));
+        assert_eq!(find(&sources, &format!("devices/{dir}/ras-counters.json")).touch, Touch::Driver(bdf));
+    }
+    // The saved buffers, the PCI attributes and the management engine are read whatever the state.
+    let sources = sources_with(&o, &ALL_TOOLS);
+    for path in [
+        "devices/0000-03-00.0/power.txt",
+        "devices/0000-03-00.0/links.txt",
+        "devices/0000-03-00.0/bars.txt",
+        "devices/0000-03-00.0/iommu.txt",
+        "dumps/0000-03-00.0/",
+        "system/igsc.txt",
+        "system/display-session.txt",
+        "pci/lspci-nn.txt",
+    ] {
+        assert_eq!(find(&sources, path).touch, Touch::None, "{path}");
+    }
 }
 
 #[test]
