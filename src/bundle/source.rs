@@ -292,13 +292,15 @@ pub struct Source {
     pub group: String,
     /// What the source goes through; the device gate skips it when that GPU is unhealthy.
     pub touch: Touch,
+    /// The archive is flushed to disk before this source runs.
+    pub checkpoint: bool,
     /// Non-empty: keep only lines containing one (case-insensitive).
     pub keep_lines: Vec<String>,
     /// Output containing it -> Truncated with gate.
     pub denied_marker: Option<String>,
     /// Output containing it -> Skipped "not supported by this xpu-smi".
     pub unsupported_marker: Option<String>,
-    /// false -> Skipped with gate.
+    /// false -> Skipped with gate. A plain probe: it runs before the checkpoint.
     pub available: Option<fn() -> bool>,
     /// One line for `--list`.
     pub why: &'static str,
@@ -318,6 +320,7 @@ impl Source {
             identifying: false,
             group: "host".to_owned(),
             touch: Touch::None,
+            checkpoint: false,
             keep_lines: Vec::new(),
             denied_marker: None,
             unsupported_marker: None,
@@ -403,6 +406,12 @@ impl Source {
     #[must_use]
     pub fn touches(mut self, touch: Touch) -> Self {
         self.touch = touch;
+        self
+    }
+    /// Flushes the archive to disk before this source runs.
+    #[must_use]
+    pub fn checkpoint(mut self) -> Self {
+        self.checkpoint = true;
         self
     }
     /// Keeps only lines containing one of `needles` (case-insensitive).
