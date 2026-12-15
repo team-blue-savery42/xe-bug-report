@@ -92,6 +92,8 @@ pub struct ZipWriter {
     written: u64,
     state: State,
     deflated: bool,
+    /// The directory entry of the `.partial` file has been synced.
+    dir_synced: bool,
 }
 
 impl ZipWriter {
@@ -132,6 +134,7 @@ impl ZipWriter {
             written: 0,
             state: State::Open,
             deflated: false,
+            dir_synced: false,
         })
     }
 
@@ -220,6 +223,31 @@ impl ZipWriter {
             dos_time,
         });
         self.state = State::Open;
+        Ok(())
+    }
+
+    /// Flushes the entries added so far to disk, so that they survive a crash of the machine.
+    ///
+    /// The first call also syncs the directory, so that the `.partial` file itself survives. The
+    /// archive on disk has no central directory until `finish`; the entries can still be read by
+    /// their local headers. A failure makes the writer unusable, like a failed `add`.
+    pub fn sync(&mut self) -> Result<(), Error> {
+        if self.state != State::Open {
+            return Err(self.limit_error("the archive writer is no longer usable"));
+        }
+        let Some(file) = self.file.as_mut() else {
+            return Err(self.limit_error("the archive file is closed"));
+        };
+        if let Err(source) = file.flush().and_then(|()| file.get_ref().sync_data()) {
+            self.state = State::Failed;
+            return Err(self.write_failed(source));
+        }
+        if !self.dir_synced {
+            // Best effort: without it the file itself may be missing after a crash.
+            #[cfg(unix)]
+            sync_parent(&self.partial);
+            self.dir_synced = true;
+        }
         Ok(())
     }
 

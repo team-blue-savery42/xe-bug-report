@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::Value;
 
 use super::*;
+use crate::archive::local::local_entries;
 use crate::bundle::source::Profile;
 use crate::procio::find_in_path;
 
@@ -158,6 +159,33 @@ fn a_bundle_lists_manifest_last_and_passes_unzip() {
     assert_eq!(sources[2]["files"], 2);
     assert_eq!(sources[3]["files"], 2);
     assert_eq!(sources[5]["reason"], "xpu-smi not found");
+}
+
+#[test]
+fn a_checkpoint_source_finds_the_earlier_entries_on_disk() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("one.txt"), "hello\n").unwrap();
+    let output = tmp.path().join("bundle.zip");
+    let partial = partial_path(&output);
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen_by_source = Arc::clone(&seen);
+    let sources = vec![
+        Source::file("system/one.txt", tmp.path().join("one.txt"), Profile::Minimal, "t"),
+        Source::builtin(
+            "kernel/risky.txt",
+            Box::new(move |_| {
+                // What a crash at this point would leave behind.
+                *seen_by_source.lock().unwrap() = fs::read(&partial).unwrap_or_default();
+                Vec::new()
+            }),
+            Profile::Minimal,
+            "t",
+        )
+        .checkpoint(),
+    ];
+    write_bundle_with(&request(&output), sources.into()).unwrap();
+    let on_disk = seen.lock().unwrap().clone();
+    assert_eq!(local_entries(&on_disk), [("system/one.txt".to_owned(), b"hello\n".to_vec())]);
 }
 
 #[test]

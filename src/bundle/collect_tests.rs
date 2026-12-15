@@ -40,7 +40,7 @@ fn collect_with(sources: Vec<Source>, options: &CollectOptions, limit: Duration)
             order.push(name.to_owned());
             Ok(())
         };
-        collect_with_limit(sources.into(), options, &mut sink, limit).unwrap()
+        collect_with_limit(sources.into(), options, &mut sink, &mut || Ok(()), limit).unwrap()
     };
     Collection { artifacts, files, order }
 }
@@ -1204,7 +1204,8 @@ fn a_failing_sink_stops_collection_and_is_returned() {
         calls += 1;
         if calls < 2 { Ok(()) } else { Err(Error::Io(io::Error::other("disk full"))) }
     };
-    let result = collect_with_limit(sources.into(), &plain_options(), &mut sink, FILE_READ_LIMIT);
+    let result =
+        collect_with_limit(sources.into(), &plain_options(), &mut sink, &mut || Ok(()), FILE_READ_LIMIT);
     assert_eq!(result.unwrap_err().to_string(), "disk full");
     assert_eq!(calls, 2);
 }
@@ -1219,7 +1220,8 @@ fn a_failing_sink_in_a_tree_or_command_stops_too() {
         calls += 1;
         Err(Error::Io(io::Error::other("full")))
     };
-    let result = collect_with_limit(sources.into(), &plain_options(), &mut sink, FILE_READ_LIMIT);
+    let result =
+        collect_with_limit(sources.into(), &plain_options(), &mut sink, &mut || Ok(()), FILE_READ_LIMIT);
     assert!(result.is_err());
     assert_eq!(calls, 1);
 }
@@ -1265,7 +1267,8 @@ fn the_deadline_is_checked_between_sources() {
         Ok(())
     };
     let sources = vec![file_source("system/a", &path), sh_source("tools/after", "echo x")];
-    let artifacts = collect_with_limit(sources.into(), &options, &mut sink, FILE_READ_LIMIT).unwrap();
+    let artifacts =
+        collect_with_limit(sources.into(), &options, &mut sink, &mut || Ok(()), FILE_READ_LIMIT).unwrap();
     assert_eq!(artifacts[0].status, Status::Collected);
     assert_eq!(artifacts[1].status, Status::Skipped);
     assert_eq!(artifacts[1].reason, "collector deadline reached");
@@ -1291,7 +1294,7 @@ fn the_public_collect_uses_the_default_read_limit() {
         names.push(name.to_owned());
         Ok(())
     };
-    let artifacts = collect(sources, &plain_options(), &mut sink).unwrap();
+    let artifacts = collect(sources, &plain_options(), &mut sink, &mut || Ok(())).unwrap();
     assert_eq!(artifacts.len(), 1);
     assert_eq!(names, ["a"]);
 }
@@ -1556,4 +1559,123 @@ fn a_panicking_gate_fails_the_source_and_collection_goes_on() {
         assert_eq!(out.artifacts[1].status, Status::Collected);
         assert_eq!(out.order, ["a/2"]);
     }
+}
+
+// ---- checkpoints ----
+
+/// Runs `sources` with a checkpoint that fails on its `fail_at`th call; returns what the sink and
+/// the checkpoint saw, in order ("+name" for an entry, "checkpoint" for a flush), and the result.
+fn collect_logged(
+    sources: Vec<Source>,
+    options: &CollectOptions,
+    fail_at: Option<usize>,
+) -> (Vec<String>, Result<Vec<Artifact>, Error>) {
+    let log = std::cell::RefCell::new(Vec::new());
+    let mut flushes = 0;
+    let result = {
+        let mut sink = |name: &str, _: &[u8]| {
+            log.borrow_mut().push(format!("+{name}"));
+            Ok(())
+        };
+        let mut checkpoint = || {
+            log.borrow_mut().push("checkpoint".to_owned());
+            flushes += 1;
+            if fail_at == Some(flushes) {
+                return Err(Error::OutputUnwritable {
+                    path: PathBuf::from("out.zip"),
+                    source: std::io::Error::other("disk full"),
+                });
+            }
+            Ok(())
+        };
+        collect(sources.into(), options, &mut sink, &mut checkpoint)
+    };
+    (log.into_inner(), result)
+}
+
+#[test]
+fn a_checkpoint_precedes_the_first_all_gpus_source_and_a_marked_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(&tmp.path().join("f"), "x");
+    let path = tmp.path().join("f");
+    let sources = vec![
+        file_source("a/1", &path),
+        file_source("a/2", &path).touches(Touch::AllGpus),
+        file_source("a/3", &path).touches(Touch::AllGpus),
+        file_source("a/4", &path).checkpoint(),
+        file_source("a/5", &path),
+        // Marked and touching: one flush, not two.
+        file_source("a/6", &path).touches(Touch::AllGpus).checkpoint(),
+    ];
+    let (log, result) = collect_logged(sources, &plain_options(), None);
+    assert_eq!(result.unwrap().len(), 6);
+    assert_eq!(
+        log,
+        ["+a/1", "checkpoint", "+a/2", "+a/3", "checkpoint", "+a/4", "+a/5", "checkpoint", "+a/6"]
+    );
+}
+
+#[test]
+fn a_driver_source_needs_no_checkpoint_unless_marked() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(&tmp.path().join("f"), "x");
+    let path = tmp.path().join("f");
+    let address = PciAddress::parse("0000:03:00.0").unwrap();
+    let sources = vec![file_source("a/1", &path).touches(Touch::Driver(address))];
+    let (log, _) = collect_logged(sources, &plain_options(), None);
+    assert_eq!(log, ["+a/1"]);
+}
+
+#[test]
+fn a_source_the_gate_skips_takes_no_checkpoint() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(&tmp.path().join("f"), "x");
+    let sources = vec![file_source("a/1", &tmp.path().join("f")).touches(Touch::AllGpus).checkpoint()];
+    let gate = FakeGate::new("0000:03:00.0", true);
+    let (log, result) = collect_logged(sources, &gated_options(&gate), None);
+    assert!(log.is_empty(), "{log:?}");
+    assert_eq!(result.unwrap()[0].status, Status::Skipped);
+}
+
+#[test]
+fn a_skipped_first_all_gpus_source_passes_its_checkpoint_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(&tmp.path().join("f"), "x");
+    let path = tmp.path().join("f");
+    // No xpu-smi: the first AllGpus source is skipped before it runs.
+    let sources = vec![
+        Source::xpu_smi("x/1", &[], Profile::Minimal, "t").touches(Touch::AllGpus),
+        file_source("a/2", &path).touches(Touch::AllGpus),
+        file_source("a/3", &path).touches(Touch::AllGpus),
+    ];
+    let (log, result) = collect_logged(sources, &plain_options(), None);
+    assert_eq!(result.unwrap()[0].status, Status::Skipped);
+    assert_eq!(log, ["checkpoint", "+a/2", "+a/3"]);
+}
+
+#[test]
+fn a_source_skipped_by_the_deadline_takes_no_checkpoint() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(&tmp.path().join("f"), "x");
+    let sources = vec![file_source("a/1", &tmp.path().join("f")).touches(Touch::AllGpus).checkpoint()];
+    let options = CollectOptions { deadline: Some(Instant::now()), ..plain_options() };
+    let (log, result) = collect_logged(sources, &options, None);
+    assert!(log.is_empty(), "{log:?}");
+    assert_eq!(result.unwrap()[0].reason, "collector deadline reached");
+}
+
+#[test]
+fn a_checkpoint_error_stops_the_collection() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(&tmp.path().join("f"), "x");
+    let path = tmp.path().join("f");
+    let sources = vec![
+        file_source("a/1", &path).checkpoint(),
+        file_source("a/2", &path),
+        builtin("a/3", |_| panic!("must not run")).checkpoint(),
+        file_source("a/4", &path),
+    ];
+    let (log, result) = collect_logged(sources, &plain_options(), Some(2));
+    assert!(matches!(result, Err(Error::OutputUnwritable { .. })), "{result:?}");
+    assert_eq!(log, ["checkpoint", "+a/1", "+a/2", "checkpoint"]);
 }

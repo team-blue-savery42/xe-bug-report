@@ -3,6 +3,8 @@
 
 use super::*;
 use std::io::Read;
+
+use crate::archive::local::local_entries;
 use std::time::{Duration, UNIX_EPOCH};
 
 // ---- an independent central-directory reader ----------------------------------------------
@@ -536,4 +538,44 @@ fn unzip_accepts_an_empty_archive() {
     if let Ok(output) = Command::new("unzip").arg("-l").arg(&out).output() {
         assert!(output.status.success() || output.status.code() == Some(1), "{:?}", output.status);
     }
+}
+
+// ---- sync ----
+
+#[test]
+fn sync_leaves_every_entry_so_far_readable_by_its_local_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("s.zip");
+    let mut partial = out.as_os_str().to_os_string();
+    partial.push(".partial");
+    let mut w = ZipWriter::create(&out).unwrap();
+    w.add("one.txt", b"first\n", now()).unwrap();
+    w.add("dir/two.txt", b"second\n", now()).unwrap();
+    // Small entries stay in the buffer until something flushes it.
+    assert!(local_entries(&fs::read(&partial).unwrap()).is_empty());
+    w.sync().unwrap();
+    // A crash here: the writer is abandoned, never finished.
+    let on_disk = fs::read(&partial).unwrap();
+    assert_eq!(
+        local_entries(&on_disk),
+        [("one.txt".to_owned(), b"first\n".to_vec()), ("dir/two.txt".to_owned(), b"second\n".to_vec())]
+    );
+    let text = compressible_text();
+    w.add("three.log", text.as_bytes(), now()).unwrap();
+    w.sync().unwrap();
+    let on_disk = local_entries(&fs::read(&partial).unwrap());
+    assert_eq!(on_disk.len(), 3);
+    // The payload of a deflated entry reads back, not only its name.
+    assert_eq!(on_disk[2], ("three.log".to_owned(), text.clone().into_bytes()));
+    // The writer is still usable and finishes into a valid archive.
+    w.finish().unwrap();
+    assert_eq!(parse_zip(&fs::read(&out).unwrap()).unwrap().len(), 3);
+}
+
+#[test]
+fn sync_is_refused_once_the_writer_has_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = ZipWriter::create(&dir.path().join("f.zip")).unwrap();
+    assert!(w.add("/bad", b"x", now()).is_err());
+    assert!(w.sync().is_err());
 }

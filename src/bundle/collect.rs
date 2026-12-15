@@ -79,9 +79,16 @@ pub struct CollectOptions {
 /// Receives each collected entry (name, bytes ready for the archive); an error stops collection.
 pub type Sink<'a> = dyn FnMut(&str, &[u8]) -> Result<(), Error> + 'a;
 
+/// Flushes what the sink has taken so far to disk; an error stops collection like a sink error.
+///
+/// Called before a source marked with [`Source::checkpoint`] and once before the first source that
+/// touches every GPU, so that a crash of the machine leaves the entries written so far. A source
+/// that is skipped without running (deadline, redaction, gate, missing tool) needs none.
+pub type Checkpoint<'a> = dyn FnMut() -> Result<(), Error> + 'a;
+
 /// Collects `sources` in order, passing each file (entry name, redacted bytes) to `sink`.
-/// Returns one artifact per source (one per output for builtins). A sink error stops collection
-/// and is returned.
+/// Returns one artifact per source (one per output for builtins). A sink or checkpoint error stops
+/// collection and is returned.
 ///
 /// The sources are shared (`Arc`) because a builtin runs on a helper thread that may outlive this
 /// call when it is abandoned.
@@ -89,8 +96,9 @@ pub fn collect(
     sources: Arc<[Source]>,
     options: &CollectOptions,
     sink: &mut Sink<'_>,
+    checkpoint: &mut Checkpoint<'_>,
 ) -> Result<Vec<Artifact>, Error> {
-    collect_with_limit(sources, options, sink, FILE_READ_LIMIT)
+    collect_with_limit(sources, options, sink, checkpoint, FILE_READ_LIMIT)
 }
 
 /// [`collect`] with an explicit limit for one guarded read (tests shorten it).
@@ -98,12 +106,14 @@ fn collect_with_limit(
     sources: Arc<[Source]>,
     options: &CollectOptions,
     sink: &mut Sink<'_>,
+    checkpoint: &mut Checkpoint<'_>,
     read_limit: Duration,
 ) -> Result<Vec<Artifact>, Error> {
     let count = sources.len();
     let mut collector = Collector {
         options,
         sink,
+        checkpoint,
         sources,
         guard: Arc::new(Guard::new(read_limit)),
         read_limit,
@@ -111,6 +121,7 @@ fn collect_with_limit(
         written: RESERVED_ENTRIES.iter().map(|name| (*name).to_owned()).collect(),
         error: None,
         gate_group: None,
+        all_gpus_checkpointed: false,
     };
     for index in 0..count {
         if collector.error.is_some() {
@@ -499,16 +510,19 @@ fn list_regular_files(root: &Path) -> Vec<PathBuf> {
 struct Collector<'s, 't> {
     options: &'s CollectOptions,
     sink: &'s mut Sink<'t>,
+    checkpoint: &'s mut Checkpoint<'t>,
     sources: Arc<[Source]>,
     guard: Arc<Guard>,
     read_limit: Duration,
     artifacts: Vec<Artifact>,
     /// Entry names already given to the sink.
     written: HashSet<String>,
-    /// The sink's error; collection stops.
+    /// The sink's or the checkpoint's error; collection stops.
     error: Option<Error>,
     /// The group of the source that last made the device gate refresh.
     gate_group: Option<String>,
+    /// The checkpoint before the first source that touches every GPU has been taken.
+    all_gpus_checkpointed: bool,
 }
 
 impl Collector<'_, '_> {
@@ -546,6 +560,13 @@ impl Collector<'_, '_> {
             artifact.elapsed = elapsed;
             self.artifacts.push(artifact);
         }
+    }
+
+    /// Whether the archive is to be flushed before `source` runs.
+    fn checkpoint_due(&mut self, source: &Source) -> bool {
+        let first_all_gpus = source.touch == Touch::AllGpus && !self.all_gpus_checkpointed;
+        self.all_gpus_checkpointed |= first_all_gpus;
+        source.checkpoint || first_all_gpus
     }
 
     /// Collects `source` by its kind, after the checks that apply to every kind.
@@ -587,6 +608,12 @@ impl Collector<'_, '_> {
                     return vec![artifact];
                 }
             }
+        }
+        if self.checkpoint_due(source)
+            && let Err(error) = (self.checkpoint)()
+        {
+            self.error = Some(error);
+            return vec![artifact.with(Status::Failed, ARCHIVE_WRITE_REASON)];
         }
         match &source.spec {
             Spec::File { path } => self.handle_file(source, path),

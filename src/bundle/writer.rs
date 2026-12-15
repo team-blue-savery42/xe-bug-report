@@ -2,6 +2,7 @@
 //! Drives the collector into the zip writer, then writes `timeline.txt`, `results.txt` and, last,
 //! `manifest.json`.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -114,7 +115,7 @@ pub fn write_bundle(request: &BundleRequest) -> Result<BundleResult, Error> {
 /// `request.options.xpu_smi` is the xpu-smi executable to run (None: its sources are skipped) and
 /// is recorded in the manifest with its version.
 pub fn write_bundle_with(request: &BundleRequest, table: Arc<[Source]>) -> Result<BundleResult, Error> {
-    let mut zip = ZipWriter::create(&request.output)?;
+    let zip = ZipWriter::create(&request.output)?;
     let started = SystemTime::now();
     let created = timefmt::utc_iso8601(started);
 
@@ -136,14 +137,17 @@ pub fn write_bundle_with(request: &BundleRequest, table: Arc<[Source]>) -> Resul
     let mut results = Vec::new();
     let addresses: Vec<String> = request.options.devices.iter().map(|d| d.bdf.to_string()).collect();
     let mut timeline = Timeline::new(&addresses);
+    // The sink and the checkpoint both write to the archive, one at a time.
+    let zip = RefCell::new(zip);
     let artifacts = {
         let mut sink = |name: &str, data: &[u8]| {
             gather(name, data, &mut results);
             timeline.observe(name, data);
-            zip.add(name, data, started)
+            zip.borrow_mut().add(name, data, started)
         };
-        collect(table, &options, &mut sink)?
+        collect(table, &options, &mut sink, &mut || zip.borrow_mut().sync())?
     };
+    let mut zip = zip.into_inner();
     let (timeline_text, timeline_result) = timeline.finish(started);
     zip.add(TIMELINE_NAME, timeline_text.as_bytes(), started)?;
     results.push(CheckResults { path: TIMELINE_NAME.to_owned(), lines: vec![timeline_result] });
