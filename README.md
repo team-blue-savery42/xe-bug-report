@@ -149,7 +149,8 @@ Collect GPU diagnostics into a redacted zip bundle
 
 Usage: xe-bug-report [--output <file>] [--device <bdf,...>] [--minimal | --full] [--samples <n>]
        [--since <duration>] [--no-redact] [--list] [--json] [--xpu-smi <path>] [--timeout <seconds>]
-       [--pid <pid,...>] [--probe] [--attach <path>]... [--trace <seconds>] [--verbose]
+       [--pid <pid,...>] [--probe] [--ignore-gpu-state] [--attach <path>]... [--trace <seconds>]
+       [--verbose]
        xe-bug-report --version | -v
        xe-bug-report --help | -h
 
@@ -167,6 +168,7 @@ Options:
       --timeout <seconds>  Seconds for the whole run (default: 600, 0 disables the deadline)
       --pid <pid,...>      Processes to describe: GPU libraries mapped, GPU environment, thread states (Linux; comma-separated)
       --probe              Check that each GPU completes a small memory fill; submits work to the GPU (Linux)
+      --ignore-gpu-state   Read every GPU even when the kernel log says it is failed or wedged (Linux)
       --attach <path>      A file or directory to include under attachments/ (repeatable; text is redacted, binary files are not)
       --trace <seconds>    Record a GPU event trace for 5 to 120 s while you reproduce the problem (trace-cmd as root; WPR elevated)
       --verbose            Log progress to stderr and list every source that was not collected completely
@@ -287,6 +289,11 @@ Details of the options:
   step the child was in when it was killed or crashed, or `loader not found`. It is opt-in because
   it submits work to the GPU; without `--probe` nothing is submitted. It needs access to a render
   node (`device_access`). See [Hang safety](#hang-safety-and-signals).
+- `--ignore-gpu-state` reads every GPU even when the kernel log says it is failed or wedged (Linux
+  only; accepted and without effect on Windows). By default the sources that go through a failed or
+  wedged GPU are skipped with the reason, because reading it can hang or crash the host; see
+  [GPU state](#gpu-state). Use it when the host is set up to survive that (no `panic_on_warn`, a
+  GPU you are about to reset anyway) and the files of the failed GPU are what you are after.
 - `--attach` adds a file or directory to the bundle as `attachments/<n>-<name>/` (`<n>` counts the
   `--attach` options from 1; repeat the option for more). A directory is copied with its
   subdirectories (16 levels deep). Only regular files are copied: symbolic links inside a directory
@@ -1390,6 +1397,10 @@ A GPU problem often comes with a hung driver, and a hung read must not hang the 
   `wpr -stop` 3 minutes. While it records and stops, Ctrl+C (SIGINT and SIGTERM on Linux, Ctrl+C
   and Ctrl+Break on Windows) is caught and ends the recording early, so an interrupted run never
   leaves a system-wide trace recording.
+- Before the first source runs, the GPU states are read (see [GPU state](#gpu-state)); that
+  step has a limit of 35 seconds, or what `--timeout` leaves. When it is not met, or it fails, every
+  source that goes through a GPU is skipped (it is the likely cause of the hang) and `results.txt`
+  says `GPU state: detection timed out` or `GPU state: detection failed`.
 - If the main thread is stuck somewhere no limit covers, a backstop thread ends the process with
   exit code 124 sixty seconds after the deadline, after removing `<output>.partial`.
 - A child process in uninterruptible kernel sleep cannot be killed. After a backstop exit, children
@@ -1402,6 +1413,34 @@ A GPU problem often comes with a hung driver, and a hung read must not hang the 
   delete the `.partial` file and run again.
 - The report goes to stdout. `--json` replaces it with the JSON result and prints nothing else;
   stderr carries only errors, warnings and, with `--verbose`, progress.
+
+### GPU state
+
+On a GPU whose GT no longer answers, an xe read that takes forcewake raises a kernel `WARN` (a
+panic when `panic_on_warn=1`) and an uncorrectable PCIe error; on a card whose firmware is not up,
+a platform telemetry read gets no completion and can take the card off the bus. So on Linux the
+tool works out the state of every Intel GPU before it reads one, from the driver binding, the
+kernel log (`/dev/kmsg`, or `journalctl -k` when that is denied) and, for a GPU that is awake, the
+first bytes of its PCI configuration space. The kernel log is followed during the run, and a GPU can
+only get worse: a failure seen late is honoured, a recovery seen late is not. When `/dev/kmsg` is
+not readable and the log comes from `journalctl`, it is read once, before the first source (the
+newest 64 MiB of it); during the run only the config space check is repeated. A read that does not
+answer in time (the power state or config space of a GPU) marks that GPU `failed`, and a
+`panic_on_warn` that cannot be read counts as set.
+
+| State | Meaning | Read through its driver (sysfs, display, debugfs, GuC log, firmware crash logs, `drm-ras`) | Opened by tools that use every GPU (`clinfo`, `vainfo`, Level Zero, Vulkan, `xpu-smi`, `fdinfo` readers, the management engine files of `system/platform-devices.txt`, `--probe`) |
+|---|---|---|---|
+| `ok` | nothing in the kernel log against it | read | run |
+| `wedged` | the driver gave up on it and blocks work, or it is in survivability mode | read, unless `panic_on_warn=1` | run, unless `panic_on_warn=1` |
+| `failed` | the GT or the PCIe link does not answer, a PCI error recovery did not finish, PCODE timed out, or the config space reads all ones | skipped | skipped |
+| `without driver` | the driver's probe failed | skipped | run |
+| `other driver` | bound to a driver other than xe and i915 (for example `vfio-pci`) | read | run |
+
+A skipped source is `skipped` in the manifest with the GPU and the log line that decided it, and
+one failed GPU stops the tools that open every GPU, even when `--device` named another. What does
+not touch the GPU is always read: runtime power state, links, BARs, IOMMU, `lspci`, the kernel log,
+the device coredumps and the i915 error state (saved buffers), `system/igsc.txt`, packages.
+`--ignore-gpu-state` turns all of this off.
 
 ## Troubleshooting
 

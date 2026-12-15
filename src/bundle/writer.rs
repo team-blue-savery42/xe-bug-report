@@ -13,7 +13,7 @@ use crate::bundle::collect::{CollectOptions, collect, remove_outstanding_temp_di
 use crate::bundle::identity::{IDENTITY_LIMIT, resolve_identity};
 use crate::bundle::manifest::{MANIFEST_INDENT, ManifestInput, XpuSmiInfo, json_text, manifest_json};
 use crate::bundle::results::{CheckResults, RESULTS_NAME, gather, results_text};
-use crate::bundle::source::{Gate, Source, SourceOptions, Status};
+use crate::bundle::source::{DeviceGate, Gate, Source, SourceOptions, Status, UndecidedGate};
 use crate::bundle::timeline::{TIMELINE_NAME, Timeline};
 use crate::error::Error;
 use crate::guard::Guard;
@@ -33,6 +33,10 @@ pub const BACKSTOP_EXIT_CODE: i32 = 124;
 
 /// Time allowed for `xpu-smi -v` (its own limit is 10 s; starting it can block before that).
 const XPU_SMI_VERSION_LIMIT: Duration = Duration::from_secs(13);
+/// The result line when the GPU states could not be read in time.
+const GPU_STATE_TIMED_OUT: &str = "GPU state: detection timed out";
+/// The result line when the reading of the GPU states panicked.
+const GPU_STATE_FAILED: &str = "GPU state: detection failed";
 /// Time allowed for describing the OS.
 const OS_DESCRIPTION_LIMIT: Duration = Duration::from_secs(5);
 /// The text shown when `xpu-smi -v` gives no version line.
@@ -49,6 +53,8 @@ pub struct BundleRequest {
     pub rules: redact::Rules,
     /// Collection deadline (`--timeout`); None disables it.
     pub deadline: Option<Instant>,
+    /// `--ignore-gpu-state`: read every GPU even when the kernel log says it is failed or wedged.
+    pub ignore_gpu_state: bool,
 }
 
 /// What happened to one source (or one builtin output).
@@ -106,15 +112,65 @@ pub fn partial_path(output: &Path) -> PathBuf {
 /// is only moved into place when it is complete; any error, a panic or the backstop leaves nothing
 /// behind. A signal does: there is no signal handler, so SIGTERM, SIGINT or SIGHUP end the process
 /// at once and leave `<output>.partial` (and a command output directory in `$TMPDIR`) behind.
+///
+/// Unless `request.ignore_gpu_state` is set, the GPU states are read first and the sources that
+/// would go through a failed or wedged GPU are skipped with the reason.
 pub fn write_bundle(request: &BundleRequest) -> Result<BundleResult, Error> {
-    write_bundle_with(request, sources::sources(&request.options).into())
+    // The detection may not take longer than the run has left.
+    let limit = request.deadline.map_or(sources::GATE_DETECTION_LIMIT, |deadline| {
+        sources::GATE_DETECTION_LIMIT.min(deadline.saturating_duration_since(Instant::now()))
+    });
+    let (gate, note) = detect_gate(request, limit, sources::device_gate);
+    write_archive(request, sources::sources(&request.options).into(), gate, note)
 }
 
-/// [`write_bundle`] for an explicit source list (the tests use fake sources).
+/// Reads the GPU states with `detector` within `limit`. When it hangs or panics the gate blocks every
+/// source that goes through a GPU, and the note says which: a hang is the likely reason, so looking
+/// away would read the very GPU that caused it.
+fn detect_gate(
+    request: &BundleRequest,
+    limit: Duration,
+    detector: impl FnOnce(&SourceOptions, bool) -> Option<Arc<dyn DeviceGate>> + Send + 'static,
+) -> (Option<Arc<dyn DeviceGate>>, Option<&'static str>) {
+    let options = request.options.clone();
+    let ignore = request.ignore_gpu_state;
+    let guard = Guard::new(limit);
+    // The detection reads the kernel log and the GPUs: a stuck read must cost this step, not the run.
+    match guard.bounded("gpu-state", move || detector(&options, ignore)) {
+        Some(gate) => (gate, None),
+        None if guard.is_open("gpu-state") => {
+            let why = format!("did not finish within {} s", limit.as_secs());
+            (Some(Arc::new(UndecidedGate::new(why))), Some(GPU_STATE_TIMED_OUT))
+        }
+        None => (Some(Arc::new(UndecidedGate::new("failed"))), Some(GPU_STATE_FAILED)),
+    }
+}
+
+/// [`write_bundle`] for an explicit source list (the tests use fake sources), without a device
+/// gate.
 ///
 /// `request.options.xpu_smi` is the xpu-smi executable to run (None: its sources are skipped) and
 /// is recorded in the manifest with its version.
 pub fn write_bundle_with(request: &BundleRequest, table: Arc<[Source]>) -> Result<BundleResult, Error> {
+    write_archive(request, table, None, None)
+}
+
+/// [`write_bundle_with`] with a device gate (the tests use a fake one).
+pub fn write_bundle_with_gate(
+    request: &BundleRequest,
+    table: Arc<[Source]>,
+    gate: Option<Arc<dyn DeviceGate>>,
+) -> Result<BundleResult, Error> {
+    write_archive(request, table, gate, None)
+}
+
+/// Writes the archive. `gate_note` is a result line about the GPU states to put in `results.txt`.
+fn write_archive(
+    request: &BundleRequest,
+    table: Arc<[Source]>,
+    device_gate: Option<Arc<dyn DeviceGate>>,
+    gate_note: Option<&str>,
+) -> Result<BundleResult, Error> {
     let zip = ZipWriter::create(&request.output)?;
     let started = SystemTime::now();
     let created = timefmt::utc_iso8601(started);
@@ -132,7 +188,7 @@ pub fn write_bundle_with(request: &BundleRequest, table: Arc<[Source]>) -> Resul
         identity: identity.clone(),
         xpu_smi: request.options.xpu_smi.clone(),
         deadline: request.deadline,
-        device_gate: None,
+        device_gate,
     };
     let mut results = Vec::new();
     let addresses: Vec<String> = request.options.devices.iter().map(|d| d.bdf.to_string()).collect();
@@ -148,6 +204,10 @@ pub fn write_bundle_with(request: &BundleRequest, table: Arc<[Source]>) -> Resul
         collect(table, &options, &mut sink, &mut || zip.borrow_mut().sync())?
     };
     let mut zip = zip.into_inner();
+    if let Some(note) = gate_note {
+        results
+            .push(CheckResults { path: sources::GPU_STATES_PATH.to_owned(), lines: vec![note.to_owned()] });
+    }
     let (timeline_text, timeline_result) = timeline.finish(started);
     zip.add(TIMELINE_NAME, timeline_text.as_bytes(), started)?;
     results.push(CheckResults { path: TIMELINE_NAME.to_owned(), lines: vec![timeline_result] });

@@ -353,6 +353,14 @@ fn probe_is_off_unless_asked() {
 }
 
 #[test]
+fn ignoring_the_gpu_state_is_opt_in() {
+    assert!(!parse(&[]).unwrap().ignore_gpu_state);
+    assert!(parse(&["--ignore-gpu-state"]).unwrap().ignore_gpu_state);
+    let Err(CliExit::Help(text)) = parse(&["--help"]) else { panic!("help") };
+    assert!(text.contains("--ignore-gpu-state"));
+}
+
+#[test]
 fn trace_takes_seconds_in_range() {
     assert_eq!(parse(&[]).unwrap().trace, None);
     for bad in ["4", "121", "0", "ten"] {

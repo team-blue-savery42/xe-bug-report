@@ -163,7 +163,8 @@ impl DeviceState {
     }
 
     /// Whether the kernel's xe or i915 driver is bound.
-    fn is_gpu_driver(&self) -> bool {
+    #[must_use]
+    pub fn is_gpu_driver(&self) -> bool {
         self.driver.as_deref().is_some_and(|name| GPU_DRIVERS.contains(&name))
     }
 

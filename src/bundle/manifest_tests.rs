@@ -20,6 +20,7 @@ fn request() -> BundleRequest {
         options: SourceOptions { profile: Profile::Full, ..SourceOptions::default() },
         rules: Rules::default(),
         deadline: None,
+        ignore_gpu_state: false,
     }
 }
 

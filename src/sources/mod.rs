@@ -27,14 +27,25 @@ pub mod windows;
 mod tests;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
-use crate::bundle::source::{Gate, GpuDevice, Profile, Source, SourceOptions};
+use crate::bundle::source::{DeviceGate, Gate, GpuDevice, Profile, Source, SourceOptions};
 use crate::bundle::summary::Privilege;
 use crate::pci::PciAddress;
 use crate::procio::{ChildOutcome, find_in_path, run_child, self_executable_path};
 use crate::redact;
 use crate::units::Bytes;
+
+/// Time the detection of the GPU states is given.
+#[cfg(target_os = "linux")]
+pub const GATE_DETECTION_LIMIT: Duration = linux::gate::DETECTION_LIMIT;
+/// Time the detection of the GPU states is given; there is nothing to detect here.
+#[cfg(not(target_os = "linux"))]
+pub const GATE_DETECTION_LIMIT: Duration = Duration::from_secs(5);
+
+/// The entry that reports the GPU states; the writer files its result lines under this name.
+pub const GPU_STATES_PATH: &str = "system/gpu-states.txt";
 
 /// What the RAS counter query prints when this xpu-smi does not know the fields.
 pub const RAS_COUNTERS_UNSUPPORTED_MARKER: &str = "No valid metrics matched";
@@ -222,11 +233,15 @@ fn xpu_smi_version_source() -> Source {
 }
 
 /// A view that needs a GPU: on Linux gated by [`Gate::DeviceAccess`] and skipped when no render
-/// node is accessible.
+/// node is accessible. Sysman initialises every GPU of the host, so an unhealthy one blocks it.
 fn gpu_view(source: Source) -> Source {
     #[cfg(target_os = "linux")]
     {
-        source.gate(Gate::DeviceAccess).available(linux::system::any_render_node_accessible)
+        use crate::bundle::source::Touch;
+        source
+            .gate(Gate::DeviceAccess)
+            .available(linux::system::any_render_node_accessible)
+            .touches(Touch::AllGpus)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -457,6 +472,26 @@ pub fn gpus_from_os() -> Vec<GpuDevice> {
     #[cfg(not(any(target_os = "linux", windows)))]
     {
         Vec::new()
+    }
+}
+
+/// The gate that keeps the sources from unhealthy GPUs, with the GPU states read from the host.
+///
+/// None when `ignore` is set (`--ignore-gpu-state`) and on an OS that has none. Reads the kernel
+/// log and the GPUs' config space, so callers run it under a time limit.
+#[must_use]
+pub fn device_gate(options: &SourceOptions, ignore: bool) -> Option<Arc<dyn DeviceGate>> {
+    let _ = options;
+    if ignore {
+        return None;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Some(Arc::new(linux::gate::LinuxGate::detect()))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
     }
 }
 

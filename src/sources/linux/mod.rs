@@ -12,6 +12,7 @@ pub mod display;
 pub mod drm_clients;
 pub mod drm_ras;
 pub mod extract;
+pub mod gate;
 pub mod gpu_state;
 pub mod gpus;
 pub mod identity;
@@ -42,7 +43,7 @@ mod testkit;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::bundle::source::{Gate, Profile, Reader, Source, SourceOptions};
+use crate::bundle::source::{Gate, Profile, Reader, Source, SourceOptions, Touch};
 use crate::procio::find_in_path;
 use crate::sources::{Tools, device_group, level_zero};
 use crate::units::Bytes;
@@ -559,6 +560,7 @@ fn device_sources(options: &SourceOptions) -> Vec<Source> {
                 "PCI, link, frequency, engine and SR-IOV attributes from sysfs.",
             )
             .gate(Gate::Root)
+            .touches(Touch::Driver(device.bdf))
             .group(&device_group(device)),
         );
     }
@@ -619,6 +621,7 @@ fn device_sources(options: &SourceOptions) -> Vec<Source> {
                 Profile::Default,
                 "Display connectors with status, modes and a decoded EDID without serial number.",
             )
+            .touches(Touch::Driver(device.bdf))
             .group(&device_group(device)),
         );
     }
@@ -633,6 +636,7 @@ fn device_sources(options: &SourceOptions) -> Vec<Source> {
                 "Driver internals: engines, topology, firmware and GuC state, memory managers, display.",
             )
             .gate(Gate::Root)
+            .touches(Touch::Driver(device.bdf))
             .group(&device_group(device)),
         );
     }
@@ -647,6 +651,7 @@ fn device_sources(options: &SourceOptions) -> Vec<Source> {
                 "GuC firmware log of each GT (up to 4 MiB each).",
             )
             .gate(Gate::Root)
+            .touches(Touch::Driver(device.bdf))
             .group(&device_group(device)),
         );
     }
@@ -695,6 +700,7 @@ fn device_sources(options: &SourceOptions) -> Vec<Source> {
                 why,
             )
             .gate(Gate::Root)
+            .touches(Touch::Driver(device.bdf))
             .group(&group);
             if part == PmtPart::Binary {
                 source = source.binary();
@@ -713,6 +719,7 @@ fn device_sources(options: &SourceOptions) -> Vec<Source> {
                 "Error counters of the device from the kernel's drm-ras interface.",
             )
             .gate(Gate::Root)
+            .touches(Touch::Driver(device.bdf))
             .group(&device_group(device)),
         );
     }
@@ -732,7 +739,10 @@ fn late_host_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
             |reader| platform::platform_devices(reader, Path::new(SYSFS), "system/platform-devices.txt"),
             Profile::Minimal,
             "Management engine firmware, flash partitions, telemetry regions and perf events.",
-        ),
+        )
+        // The `fw_status` and `fw_ver` of the mei-gsc devices of a GPU go to its registers, and the
+        // class directory does not say which GPU: any unhealthy one blocks it.
+        .touches(Touch::AllGpus),
         builtin(
             "system/power.txt",
             |reader| platform::power_context(reader, Path::new(SYSFS), "system/power.txt"),
@@ -746,6 +756,7 @@ fn late_host_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
             "Processes that hold the GPU open and their memory and engine use.",
         )
         .gate(Gate::Root)
+        .touches(Touch::AllGpus)
         .group(CLIENTS_GROUP),
         builtin(
             "system/display-session.txt",
@@ -777,6 +788,7 @@ fn late_host_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
             "Two readings 2 s apart: each GT's frequency, idle residency and throttle reasons, and each client's engine use.",
         )
         .timeout(activity::SOURCE_TIMEOUT)
+        .touches(Touch::AllGpus)
         .group(CLIENTS_GROUP),
     ];
     // The firmware tool talks to the GPU's management engine interface, which can wake the device.
@@ -909,6 +921,7 @@ fn tool_source(rel_path: &str, argv: &[&str], profile: Profile, why: &'static st
     Source::command(rel_path, argv, profile, why)
         .gate(Gate::DeviceAccess)
         .timeout(TOOL_TIMEOUT)
+        .touches(Touch::AllGpus)
         .group(TOOL_GROUP)
 }
 
@@ -980,6 +993,7 @@ fn tool_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
         .gate(Gate::DeviceAccess)
         .available(system::any_render_node_accessible)
         .timeout(level_zero::info::SOURCE_TIMEOUT)
+        .touches(Touch::AllGpus)
         .group(level_zero::GROUP),
     );
     out.push(
@@ -992,6 +1006,7 @@ fn tool_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
         .gate(Gate::DeviceAccess)
         .available(system::any_render_node_accessible)
         .timeout(level_zero::metrics::SOURCE_TIMEOUT)
+        .touches(Touch::AllGpus)
         .group(level_zero::GROUP),
     );
     out.push(
@@ -1004,6 +1019,7 @@ fn tool_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
         .gate(Gate::DeviceAccess)
         .available(system::any_render_node_accessible)
         .timeout(level_zero::build::SOURCE_TIMEOUT)
+        .touches(Touch::AllGpus)
         .group(level_zero::GROUP),
     );
     out.push(
@@ -1016,6 +1032,7 @@ fn tool_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
         .gate(Gate::DeviceAccess)
         .available(system::any_render_node_accessible)
         .timeout(crate::sources::opencl_build::SOURCE_TIMEOUT)
+        .touches(Touch::AllGpus)
         .group(level_zero::GROUP),
     );
     if tools.vulkaninfo {
@@ -1050,6 +1067,7 @@ fn tool_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
             )
             .gate(Gate::DeviceAccess)
             .timeout(crate::sources::sycl::TIMEOUT)
+            .touches(Touch::AllGpus)
             .group(TOOL_GROUP),
         );
     }
@@ -1124,6 +1142,7 @@ fn tool_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
             .gate(Gate::DeviceAccess)
             .available(system::any_render_node_accessible)
             .timeout(liveness::SOURCE_TIMEOUT)
+            .touches(Touch::AllGpus)
             .group(PROBE_GROUP),
         );
     }
@@ -1132,6 +1151,16 @@ fn tool_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
 
 /// The Linux table for `options` and the tools installed on the host, in order, before profile
 /// filtering. The xpu-smi views follow it ([`crate::sources::xpu_smi_views`]).
+///
+/// What a row goes through ([`Touch`]) decides whether an unhealthy GPU blocks it: the sources
+/// that read through the driver of one GPU are tagged with it, and the ones that open every GPU
+/// (the tools that use a render node, Level Zero, OpenCL, the client lists that read `fdinfo`,
+/// xpu-smi, the probe, the management engine attributes of `system/platform-devices.txt`) with all
+/// of them. Untagged on purpose: the power state, links, BARs, IOMMU
+/// and `pci/` rows read PCI attributes the PCI core serves without the driver; `dumps/<dev>/`
+/// (the devcoredump and the i915 error state) are buffers the driver already saved, not hardware;
+/// `system/igsc.txt` talks to the management engine, not the GT; `system/display-session.txt`
+/// only lists DRM clients from the software file list of `drm_debugfs.c` (`drm_clients_info`).
 pub fn table(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
     let mut all = system_sources(tools);
     all.extend(kernel_sources(options));
