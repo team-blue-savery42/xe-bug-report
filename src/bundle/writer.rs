@@ -131,6 +131,7 @@ pub fn write_bundle_with(request: &BundleRequest, table: Arc<[Source]>) -> Resul
         identity: identity.clone(),
         xpu_smi: request.options.xpu_smi.clone(),
         deadline: request.deadline,
+        device_gate: None,
     };
     let mut results = Vec::new();
     let addresses: Vec<String> = request.options.devices.iter().map(|d| d.bdf.to_string()).collect();
