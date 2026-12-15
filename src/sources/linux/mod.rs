@@ -12,6 +12,7 @@ pub mod display;
 pub mod drm_clients;
 pub mod drm_ras;
 pub mod extract;
+pub mod gpu_state;
 pub mod gpus;
 pub mod identity;
 pub mod igsc;
