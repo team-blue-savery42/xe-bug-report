@@ -8,10 +8,15 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::bundle::source::{Gate, Keep, Produced, ReadOutcome, ReadResult, Reader, Status};
 use crate::pci::PciAddress;
+use crate::sys::unix::Clocks;
 use crate::units::Bytes;
+
+use super::devcd_index::{Present, created_stamps, index_text, snapshot_time};
+use super::kmsg::{KmsgRead, KmsgStatus};
 
 /// Names that can change device state when read, or are otherwise unsafe to open.
 const DEBUGFS_DENY_EXACT: &[&str] = &["forcewake_all", "wedged_mode"];
@@ -357,27 +362,48 @@ fn read_debugfs_files(
     out
 }
 
+/// What the coredump index needs besides the class directory.
+pub struct IndexInputs<'a> {
+    /// The device is bound to `xe`, the driver whose "created" line the index reads.
+    pub xe_bound: bool,
+    /// The kernel log, read on first use and shared by the devices.
+    pub kmsg: &'a dyn Fn() -> Arc<KmsgRead>,
+    /// The clocks, taken when the index is written.
+    pub clocks: &'a dyn Fn() -> Clocks,
+}
+
+/// Whether the driver bound to the device at `device_dir` is `xe`.
+#[must_use]
+pub fn bound_to_xe(device_dir: &Path) -> bool {
+    fs::read_link(device_dir.join("driver")).is_ok_and(|d| d.file_name().is_some_and(|n| n == "xe"))
+}
+
 /// The device coredumps the kernel holds for one device: one artifact per dump of `class_dir`
-/// whose `failing_device` is `bdf`, named `devcoredump-N.txt` under `dir_rel` (ends in `/`).
-/// Empty when there is none.
+/// whose `failing_device` is `bdf`, named `devcoredump-N.txt` under `dir_rel` (ends in `/`), and
+/// `devcoredump-index.txt` listing them with the ones this boot's kernel log says were created and
+/// are not present (see [`super::devcd_index`]). Empty when there is neither.
 pub fn devcoredump_builtin(
     reader: &dyn Reader,
     class_dir: &Path,
     dir_rel: &str,
     bdf: &PciAddress,
+    index: &IndexInputs,
 ) -> Vec<Produced> {
-    let mut dumps: Vec<PathBuf> = match fs::read_dir(class_dir) {
-        Ok(entries) => entries
-            .filter_map(Result::ok)
-            .filter(|e| e.file_name().to_string_lossy().starts_with("devcd"))
-            .map(|e| e.path())
-            .collect(),
-        Err(_) => return Vec::new(),
+    let Ok(entries) = fs::read_dir(class_dir) else {
+        return Vec::new();
     };
-    dumps.sort();
+    // devcd<N> counts up for the life of the module, so the numeric order is the creation order.
+    let mut dumps: Vec<(u64, PathBuf)> = entries
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let number = e.file_name().to_string_lossy().strip_prefix("devcd")?.parse().ok()?;
+            Some((number, e.path()))
+        })
+        .collect();
+    dumps.sort_unstable();
     let mut out = Vec::new();
-    let mut index = 0;
-    for dump in dumps {
+    let mut present = Vec::new();
+    for (_, dump) in dumps {
         let Ok(failing) = fs::canonicalize(dump.join("failing_device")) else {
             continue;
         };
@@ -385,12 +411,31 @@ pub fn devcoredump_builtin(
         if owner != Some(*bdf) {
             continue;
         }
-        let rel_path = format!("{dir_rel}devcoredump-{index}.txt");
-        index += 1;
-        if let Some(produced) = from_read(rel_path, read_head(reader, &dump.join("data"), DEVCOREDUMP_MAX)) {
-            out.push(produced);
-        }
+        let rel_path = format!("{dir_rel}devcoredump-{}.txt", present.len());
+        let read = read_head(reader, &dump.join("data"), DEVCOREDUMP_MAX);
+        let readable = read.outcome == ReadOutcome::Read;
+        present.push(Present {
+            name: dump.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            size: readable.then_some(read.data.len() as u64),
+            truncated: read.truncated,
+            snapshot: if readable { snapshot_time(&read.data) } else { None },
+        });
+        out.extend(from_read(rel_path, read));
     }
+    // A device that is not on xe and holds no dump has nothing to look up in the log.
+    if present.is_empty() && !index.xe_bound {
+        return out;
+    }
+    let log = (index.kmsg)();
+    let created = (log.status == KmsgStatus::Read).then(|| created_stamps(&log.text, bdf));
+    if present.is_empty() && created.as_ref().is_none_or(Vec::is_empty) {
+        return out;
+    }
+    let disabled = read_head(reader, &class_dir.join("disabled"), PROBE_MAX).data.trim_ascii() == b"1";
+    // After the log read: a line logged since the clocks were taken would get no time.
+    let clocks = (index.clocks)();
+    let text = index_text(&present, created.as_deref(), &clocks, disabled);
+    out.push(collected(format!("{dir_rel}devcoredump-index.txt"), text, ""));
     out
 }
 

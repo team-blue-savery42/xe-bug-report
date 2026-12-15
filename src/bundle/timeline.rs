@@ -318,7 +318,10 @@ impl Timeline {
             "system/clocks.txt" => self.clocks = parse_clocks(text),
             KMSG | KMSG_DURING | "kernel/kmsg-prev-boot.txt" => self.observe_kernel_log(path, text),
             "tools/coredumpctl.txt" => self.observe_crashes(path, text),
-            _ if path.starts_with("dumps/") && path.contains("/devcoredump-") => {
+            _ if path.starts_with("dumps/")
+                && path.contains("/devcoredump-")
+                && !path.ends_with("-index.txt") =>
+            {
                 self.observe_dump(path, text);
             }
             _ if path.starts_with("dumps/") && path.ends_with("/i915-error-state.txt") => {
