@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use xe_bug_report::bundle::collect::remove_outstanding_temp_dirs;
 use xe_bug_report::bundle::manifest::json_text;
-use xe_bug_report::bundle::source::TraceRecording;
+use xe_bug_report::bundle::source::{GateHandle, TraceRecording};
 use xe_bug_report::bundle::summary::{
     JSON_INDENT, display_path, format_report, format_source_list, json_error, json_result,
 };
@@ -317,6 +317,7 @@ fn run(args: &Args) -> i32 {
     let options = SourceOptions {
         profile: args.profile,
         devices,
+        device_filter: !args.devices.is_empty(),
         pids: args.pids.clone(),
         probe: args.probe,
         attachments: args.attachments.clone(),
@@ -324,6 +325,7 @@ fn run(args: &Args) -> i32 {
         since: args.since,
         xpu_smi: resolve_xpu_smi(args.xpu_smi.as_deref()),
         trace,
+        gate: GateHandle::default(),
     };
 
     if args.list {

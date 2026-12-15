@@ -541,6 +541,36 @@ fn the_kernel_state_and_container_facts_are_collected_without_privileges() {
     }
 }
 
+#[test]
+fn the_gpu_states_are_reported_unless_ignored() {
+    let status_of = |zip: &Zip| {
+        let manifest = zip.manifest().unwrap();
+        let row =
+            sources_of(&manifest).iter().find(|s| s["path"] == "system/gpu-states.txt").unwrap().clone();
+        (row["status"].as_str().unwrap().to_owned(), row["reason"].as_str().map(str::to_owned))
+    };
+    let dir = common::temp_dir();
+    let (_, zip) = minimal_bundle(dir.path(), &[]);
+    assert_eq!(status_of(&zip).0, "collected");
+    let report = String::from_utf8(zip.read_named("system/gpu-states.txt").unwrap()).unwrap();
+    assert!(report.starts_with("result: "), "{report}");
+    assert!(report.contains("\npanic_on_warn: "), "{report}");
+    // The first line is the result that reaches results.txt and the report on stdout.
+    let first = report.lines().next().unwrap().strip_prefix("result: ").unwrap();
+    let results = String::from_utf8(zip.read_named("results.txt").unwrap()).unwrap();
+    assert!(results.contains(&format!("system/gpu-states.txt\n  {first}\n")), "{results}");
+    let (run, _) = minimal_bundle(common::temp_dir().path(), &[]);
+    assert!(run.stdout.contains(&format!("system/gpu-states.txt: {first}")), "{}", run.stdout);
+
+    let dir = common::temp_dir();
+    let (_, zip) = minimal_bundle(dir.path(), &["--ignore-gpu-state"]);
+    assert_eq!(
+        status_of(&zip),
+        ("skipped".to_owned(), Some("not tracked: --ignore-gpu-state was given".to_owned()))
+    );
+    assert!(zip.find("system/gpu-states.txt").is_none());
+}
+
 // ---- redaction ----
 
 /// Names that identify no one; the rules leave them alone.

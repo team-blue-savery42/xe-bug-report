@@ -422,7 +422,12 @@ fn xpu_smi_rows_exist_without_an_xpu_smi_and_map_the_self_invocations() {
     // Views are the tail of the table; the platform rows come between the version row and them.
     let first_view = sources.iter().position(|s| s.rel_path == "xpu-smi/discovery.json").unwrap();
     assert!(sources[1..first_view].iter().all(|s| !s.rel_path.starts_with("xpu-smi/")));
-    assert!(sources[first_view..].iter().all(|s| s.rel_path.starts_with("xpu-smi/")));
+    // Only the report of the GPU states follows them.
+    assert!(
+        sources[first_view..]
+            .iter()
+            .all(|s| s.rel_path.starts_with("xpu-smi/") || s.rel_path == GPU_STATES_PATH)
+    );
 }
 
 #[test]
@@ -900,7 +905,7 @@ fn the_probe_runs_only_when_asked_last_of_the_host_sources() {
     assert!(probe.timeout > linux::liveness::CHILD_DEADLINE);
     let order = paths(&sources);
     let at = order.iter().position(|p| p == "devices/probe.txt").unwrap();
-    assert!(order[at + 1..].iter().all(|p| p.starts_with("xpu-smi/")), "{order:?}");
+    assert!(order[at + 1..].iter().all(|p| p.starts_with("xpu-smi/") || p == GPU_STATES_PATH), "{order:?}");
 }
 
 #[test]
@@ -932,4 +937,14 @@ ignoring unknown command-line parameter --prop\n";
     let kept = String::from_utf8(crate::bundle::collect::filter_lines(raw, &limits.keep_lines)).unwrap();
     assert_eq!(kept.lines().count(), 4, "{kept}");
     assert!(!kept.contains("CACHE") && !kept.contains("ignoring"), "{kept}");
+}
+
+#[test]
+fn the_state_report_is_the_last_row() {
+    let o = SourceOptions { attachments: vec![PathBuf::from("/tmp/x.spv")], ..options(Profile::Minimal, 0) };
+    let sources = sources_with(&o, &ALL_TOOLS);
+    let last = sources.last().unwrap();
+    assert_eq!(last.rel_path, GPU_STATES_PATH);
+    assert_eq!((last.profile, last.gate, last.touch), (Profile::Minimal, Gate::None, Touch::None));
+    assert!(sources[sources.len() - 2].rel_path.starts_with("attachments/"));
 }

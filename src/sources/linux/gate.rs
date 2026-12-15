@@ -9,22 +9,29 @@
 //! blocking, `journalctl` with a time limit. A read of a GPU that does not answer is evidence
 //! against that GPU, never a reason to look away: the gate fails closed.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use crate::bundle::source::{DeviceGate, GpuDevice, Keep, ReadOutcome, ReadResult, Reader, Touch};
+use crate::bundle::source::{
+    DeviceGate, GateHandle, GateState, GpuDevice, Keep, Produced, Profile, ReadOutcome, ReadResult, Reader,
+    Source, SourceOptions, Touch,
+};
 use crate::guard::Guard;
 use crate::pci::PciAddress;
 use crate::procio::{ChildOutcome, ChildResult, read_file_bounded, run_child};
 use crate::units::Bytes;
 
+use super::debugfs::{collected, skipped};
 use super::gpu_state::{DeviceState, GpuState, Resets, config_space_dead, replay, replay_with, verdict};
 use super::gpus::{PCI_DEVICES, gpus_from_os};
 use super::kmsg::{JOURNAL_MAX_OUTPUT, JOURNAL_TIMEOUT, KMSG_PATH, KmsgStatus, read_kmsg};
 use super::text::{link_target_name, parse_unsigned, trim, upstream_bridges};
 
+/// The entry that reports the GPU states.
+const STATES_PATH: &str = crate::sources::GPU_STATES_PATH;
 /// The sysctl that turns a kernel `WARN` into a panic.
 const PANIC_ON_WARN: &str = "/proc/sys/kernel/panic_on_warn";
 /// Time one file read may take before the gate gives up on the files of that GPU.
@@ -41,6 +48,9 @@ const JOURNAL_CUT: &str = "kernel log cut to the newest";
 const CONFIG_HEAD: Bytes = Bytes(4);
 /// What a GPU that is awake reports in `power/runtime_status`.
 const ACTIVE: &str = "active";
+/// What the report says about itself, after the result line.
+const REPORT_INTRO: &str = "The state of each GPU at the end of the collection, from the kernel log and, for \
+                            a GPU that was awake, the first bytes of its PCI config space.";
 /// The evidence kept per GPU when no kernel log could be read.
 const LOG_UNREADABLE: &str = "kernel log not readable; state from driver binding and config space only";
 
@@ -149,6 +159,8 @@ pub struct LinuxGate {
     inner: Mutex<Inner>,
     reader: Arc<dyn Reader + Send>,
     kmsg: PathBuf,
+    /// The GPUs `--device` selected; None when it was not given.
+    targets: Option<Vec<PciAddress>>,
 }
 
 impl std::fmt::Debug for LinuxGate {
@@ -239,10 +251,17 @@ fn dead_config(reader: &dyn Reader, dir: &Path) -> Option<String> {
 }
 
 impl LinuxGate {
-    /// The gate of this host.
+    /// The gate of this host; `targets` are the GPUs `--device` selected (None without it), for the
+    /// report.
     #[must_use]
-    pub fn detect() -> Self {
-        Self::detect_with(&gpus_from_os(), &Paths::system(), Arc::new(BoundedReader::new()), &journal_run)
+    pub fn detect(targets: Option<Vec<PciAddress>>) -> Self {
+        Self::detect_with(
+            &gpus_from_os(),
+            targets,
+            &Paths::system(),
+            Arc::new(BoundedReader::new()),
+            &journal_run,
+        )
     }
 
     /// [`LinuxGate::detect`] for given GPUs, locations, reader and journal runner.
@@ -253,6 +272,7 @@ impl LinuxGate {
     #[must_use]
     pub fn detect_with(
         gpus: &[GpuDevice],
+        targets: Option<Vec<PciAddress>>,
         paths: &Paths,
         reader: Arc<dyn Reader + Send>,
         journal: &dyn Fn() -> ChildResult,
@@ -273,7 +293,7 @@ impl LinuxGate {
         if tracked.is_empty() {
             // Nothing to judge: the log is not worth up to 20 s of journalctl.
             let inner = Inner { gpus: tracked, panic_on_warn, next_stamp: None };
-            return Self { inner: Mutex::new(inner), reader, kmsg };
+            return Self { inner: Mutex::new(inner), reader, kmsg, targets };
         }
         let ring = read_kmsg(&paths.kmsg, None);
         let (text, next_stamp, cut) = if ring.status == KmsgStatus::Read {
@@ -300,7 +320,7 @@ impl LinuxGate {
                 gpu.state.mark_failed(&evidence);
             }
         }
-        Self { inner: Mutex::new(Inner { gpus: tracked, panic_on_warn, next_stamp }), reader, kmsg }
+        Self { inner: Mutex::new(Inner { gpus: tracked, panic_on_warn, next_stamp }), reader, kmsg, targets }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -355,6 +375,96 @@ impl DeviceGate for LinuxGate {
         let inner = self.lock();
         let states: Vec<DeviceState> = inner.gpus.iter().map(|gpu| gpu.state.clone()).collect();
         verdict(&states, inner.panic_on_warn.is_set(), touch)
+    }
+
+    fn report(&self) -> Option<String> {
+        self.refresh();
+        Some(render_report(&self.lock(), self.targets.as_deref()))
+    }
+}
+
+/// The text of `system/gpu-states.txt`.
+///
+/// A GPU under another driver (a passthrough host) is counted but never listed as a problem: it
+/// is not the kernel drivers' to judge.
+fn render_report(inner: &Inner, targets: Option<&[PciAddress]>) -> String {
+    let count = |state: GpuState| inner.gpus.iter().filter(|gpu| gpu.state.state == state).count();
+    let mut text = format!(
+        "result: {} {}: {} ok, {} wedged, {} failed, {} without driver",
+        inner.gpus.len(),
+        if inner.gpus.len() == 1 { "GPU" } else { "GPUs" },
+        count(GpuState::Ok),
+        count(GpuState::Wedged),
+        count(GpuState::Failed),
+        count(GpuState::NoDriver),
+    );
+    let other = count(GpuState::OtherDriver);
+    if other > 0 {
+        let _ = write!(text, ", {other} other driver");
+    }
+    let bad: Vec<String> = inner
+        .gpus
+        .iter()
+        .filter(|gpu| !matches!(gpu.state.state, GpuState::Ok | GpuState::OtherDriver))
+        .map(|gpu| format!("{} {}", gpu.state.bdf, gpu.state.state))
+        .collect();
+    if !bad.is_empty() {
+        let _ = write!(text, "; not ok: {}", bad.join(", "));
+    }
+    let _ = write!(text, "\n\n{REPORT_INTRO}\n");
+    for gpu in &inner.gpus {
+        let state = &gpu.state;
+        let _ = write!(
+            text,
+            "\nGPU {}\n  driver: {}\n  state: {}\n",
+            state.bdf,
+            state.driver.as_deref().unwrap_or("none"),
+            state.state,
+        );
+        if let Some(targets) = targets {
+            let _ = writeln!(
+                text,
+                "  selected by --device: {}",
+                if targets.contains(&state.bdf) { "yes" } else { "no" }
+            );
+        }
+        for line in &state.evidence {
+            let _ = writeln!(text, "  evidence: {line}");
+        }
+    }
+    let setting = match inner.panic_on_warn {
+        PanicOnWarn::Off => "0",
+        PanicOnWarn::On => "1",
+        PanicOnWarn::Unknown => "unknown, treated as 1",
+    };
+    let _ = write!(text, "\npanic_on_warn: {setting}\n");
+    text
+}
+
+/// The row `system/gpu-states.txt`: the GPU states at the end of the run, as the gate of the run
+/// has them. It is skipped when the run did not track them.
+///
+/// It reads the gate through `options.gate`, which the writer fills after the table is built.
+#[must_use]
+pub fn states_source(options: &SourceOptions) -> Source {
+    let handle: GateHandle = options.gate.clone();
+    Source::builtin(
+        STATES_PATH,
+        Box::new(move |_| states_output(&handle)),
+        Profile::Minimal,
+        "The state of each GPU as the kernel log and PCI config space show it, at the end of the run.",
+    )
+}
+
+/// The artifacts of the states row for the gate in `handle`.
+fn states_output(handle: &GateHandle) -> Vec<Produced> {
+    match handle.get() {
+        Some(GateState::Active(gate)) => match gate.report() {
+            Some(text) => vec![collected(STATES_PATH, text, "kernel log, /sys/bus/pci/devices")],
+            None => vec![skipped(STATES_PATH, "not tracked: the gate keeps no report")],
+        },
+        Some(GateState::Off(reason)) => vec![skipped(STATES_PATH, reason.clone())],
+        None => vec![skipped(STATES_PATH, "not tracked: the GPU states were not read")],
     }
 }
 

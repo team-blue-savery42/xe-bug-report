@@ -13,7 +13,7 @@ use crate::bundle::collect::{CollectOptions, collect, remove_outstanding_temp_di
 use crate::bundle::identity::{IDENTITY_LIMIT, resolve_identity};
 use crate::bundle::manifest::{MANIFEST_INDENT, ManifestInput, XpuSmiInfo, json_text, manifest_json};
 use crate::bundle::results::{CheckResults, RESULTS_NAME, gather, results_text};
-use crate::bundle::source::{DeviceGate, Gate, Source, SourceOptions, Status, UndecidedGate};
+use crate::bundle::source::{DeviceGate, Gate, GateState, Source, SourceOptions, Status, UndecidedGate};
 use crate::bundle::timeline::{TIMELINE_NAME, Timeline};
 use crate::error::Error;
 use crate::guard::Guard;
@@ -171,6 +171,18 @@ fn write_archive(
     device_gate: Option<Arc<dyn DeviceGate>>,
     gate_note: Option<&str>,
 ) -> Result<BundleResult, Error> {
+    let tracking = match (&device_gate, gate_note) {
+        (_, Some(note)) => {
+            let what = note.strip_prefix("GPU state: ").unwrap_or(note);
+            GateState::Off(format!("not tracked: {what}; the sources that go through a GPU were skipped"))
+        }
+        (Some(gate), None) => GateState::Active(Arc::clone(gate)),
+        (None, None) if request.ignore_gpu_state => {
+            GateState::Off("not tracked: --ignore-gpu-state was given".to_owned())
+        }
+        (None, None) => GateState::Off("not tracked: no GPU state gate for this run".to_owned()),
+    };
+    request.options.gate.set(tracking);
     let zip = ZipWriter::create(&request.output)?;
     let started = SystemTime::now();
     let created = timefmt::utc_iso8601(started);
