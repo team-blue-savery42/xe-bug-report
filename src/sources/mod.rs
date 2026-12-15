@@ -2,8 +2,8 @@
 //! The diagnostic sources of this OS, and the host facts they depend on.
 //!
 //! [`sources`] is the one table the collector, the manifest and `--list` share: the xpu-smi
-//! version row, the platform table, the xpu-smi views, the `--attach` attachments and, on Linux, the
-//! report of the GPU states, filtered by profile and in that order.
+//! version row, the platform table, the xpu-smi views, the `--attach` attachments and, on Linux,
+//! the `--probe` row and the report of the GPU states, filtered by profile and in that order.
 
 pub mod attach;
 pub mod debug_keys;
@@ -443,16 +443,22 @@ fn platform_table(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
     }
 }
 
-/// [`sources`] for given host tools: version row, platform table, xpu-smi views, attachments, the
-/// GPU state report (Linux), filtered by profile, in table order.
+/// [`sources`] for given host tools: version row, platform table, xpu-smi views, attachments, on
+/// Linux the probe and the GPU state report, filtered by profile, in table order.
 pub fn sources_with(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
     let mut all = vec![xpu_smi_version_source()];
     all.extend(platform_table(options, tools));
     all.extend(xpu_smi_views(options, tools));
     all.extend(attach::attachment_sources(&options.attachments));
-    // Last, so that it reports the states as they are when everything else has run.
     #[cfg(target_os = "linux")]
-    all.push(linux::gate::states_source(options));
+    {
+        // The probe is the only source that submits work, so it runs after everything that only
+        // reads, the xpu-smi views included.
+        all.extend(linux::probe_source(options));
+        // Then the report of the states, so that it shows them as they are when everything else
+        // has run.
+        all.push(linux::gate::states_source(options));
+    }
     all.retain(|source| source.profile <= options.profile);
     all
 }
