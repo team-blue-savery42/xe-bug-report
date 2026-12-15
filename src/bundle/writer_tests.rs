@@ -487,3 +487,13 @@ fn a_detection_that_answers_is_used_as_it_is() {
     assert!(gate.is_none());
     assert_eq!(note, None);
 }
+
+#[test]
+fn the_start_is_stamped_on_the_wall_clock_to_the_microsecond() {
+    let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let mut options = SourceOptions::default();
+    assert_eq!((options.started_realtime, options.started_kmsg), (None, None));
+    stamp_start(&mut options);
+    let after = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    assert!((before..=after).contains(&options.started_realtime.unwrap()));
+}

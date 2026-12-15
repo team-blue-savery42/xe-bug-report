@@ -289,3 +289,120 @@ fn a_long_timeline_keeps_its_start_and_end() {
         Some(T0)
     );
 }
+
+/// The kernel messages of the run repeat the end of `kernel/kmsg.txt`; each event counts once.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_kernel_messages_of_the_run_add_only_what_the_log_lacks() {
+    let mut timeline = Timeline::new(&[]);
+    let error = "xe 0000:03:00.0: [drm] *ERROR* GT0: reset failed";
+    // The journal's form: both clocks on each line.
+    timeline.observe(
+        "kernel/kmsg.txt",
+        format!("[  900.000000] {} {error}\n", format_time(T0 - 100 * MICROS)).as_bytes(),
+    );
+    // The journal fallback of the run: the same line again, and a new one.
+    timeline.observe(
+        "kernel/kmsg-during.txt",
+        format!(
+            "result: 2 GPU error lines while collecting\n# note\n[  900.000000] {} {error}\n\
+             [  905.500000] {} xe 0000:03:00.0: [drm] *ERROR* GT0: timeout\n",
+            format_time(T0 - 100 * MICROS),
+            format_time(T0 - 94_500_000),
+        )
+        .as_bytes(),
+    );
+    let (text, result) = timeline.finish(at(T0));
+    let body = lines(&text);
+    assert_eq!(body.iter().filter(|l| l.contains("reset failed")).count(), 1, "{text}");
+    assert!(
+        body.iter().any(|l| l.contains("timeout") && l.ends_with("(kernel/kmsg-during.txt:4)")),
+        "{text}"
+    );
+    assert_eq!(result, "3 events, 2 GPU errors; first 2026-11-10T14:26:23.000Z (-1m40s), last -1m34s");
+}
+
+/// A ring line of the run has the printk stamp only, as in `kernel/kmsg.txt`: it is mapped with the
+/// clocks, and the line the log has too is dropped.
+#[cfg(target_os = "linux")]
+#[test]
+fn ring_lines_of_the_run_are_mapped_and_not_repeated() {
+    let mut timeline = Timeline::new(&[]);
+    timeline.observe(
+        "system/clocks.txt",
+        format!(
+            "realtime seconds: {}.000000\nmonotonic: 1000.000000 s\nboottime: 1000.000000 s\nsuspends this boot: 0\n",
+            T0 / MICROS
+        )
+        .as_bytes(),
+    );
+    timeline.observe("kernel/kmsg.txt", RING.as_bytes());
+    timeline.observe(
+        "kernel/kmsg-during.txt",
+        b"result: 2 GPU error lines while collecting\n\
+          [  900.000000] xe 0000:03:00.0: [drm] *ERROR* after\n\
+          [  990.000000] xe 0000:03:00.0: [drm] *ERROR* reaction\n",
+    );
+    let (text, result) = timeline.finish(at(T0));
+    assert_eq!(text.matches("*ERROR* after").count(), 1, "{text}");
+    assert!(
+        text.contains(
+            " 2026-11-10T14:27:53.000Z     -10s  xe 0000:03:00.0: [drm] *ERROR* reaction  (kernel/kmsg-during.txt:3)"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("# kernel/kmsg-during.txt has printk stamps only"), "{text}");
+    assert_eq!(result, "5 events, 3 GPU errors; first 2026-11-10T14:13:03.000Z (-15m00s), last -10s");
+}
+
+/// A `kernel/kmsg.txt` cut at its event cap does not hide the events of the run's log that it does
+/// not show.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_capped_log_hides_only_the_events_it_shows() {
+    let wall = format_time(T0 - 1000 * MICROS);
+    let mut log = String::new();
+    for i in 0..=PER_ENTRY_MAX {
+        let _ = writeln!(log, "[{i:5}.000000] {wall} xe 0000:03:00.0: [drm] *ERROR* fault {i}");
+    }
+    let last = PER_ENTRY_MAX;
+    let mut timeline = Timeline::new(&[]);
+    timeline.observe("kernel/kmsg.txt", log.as_bytes());
+    // The last line of the log was past the cap; the run's log has it again, and the one before it.
+    timeline.observe(
+        "kernel/kmsg-during.txt",
+        format!(
+            "[{:5}.000000] {wall} xe 0000:03:00.0: [drm] *ERROR* fault {}\n\
+             [{last:5}.000000] {wall} xe 0000:03:00.0: [drm] *ERROR* fault {last}\n",
+            last - 1,
+            last - 1
+        )
+        .as_bytes(),
+    );
+    let (text, result) = timeline.finish(at(T0));
+    assert!(text.contains("fault 10000  (kernel/kmsg-during.txt:2)"), "{text}");
+    assert_eq!(text.matches(&format!("fault {} ", last - 1)).count(), 1, "{text}");
+    assert!(text.contains(&format!("# kernel/kmsg.txt: only its first {PER_ENTRY_MAX} events are used")));
+    assert!(result.starts_with("10002 events, 10001 GPU errors"), "{result}");
+}
+
+/// A line repeated across the start of the run (the same text within a second) is one event, as
+/// it would be inside one log.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_line_repeated_across_the_start_of_the_run_counts_once() {
+    let mut timeline = Timeline::new(&[]);
+    let error = "xe 0000:03:00.0: [drm] *ERROR* GT0: reset failed";
+    let wall = |micros: i64| format_time(T0 - 100 * MICROS + micros);
+    timeline.observe("kernel/kmsg.txt", format!("[  900.000000] {} {error}\n", wall(0)).as_bytes());
+    timeline.observe(
+        "kernel/kmsg-during.txt",
+        format!("[  900.400000] {} {error}\n[  902.000000] {} {error}\n", wall(400_000), wall(2 * MICROS))
+            .as_bytes(),
+    );
+    let (text, result) = timeline.finish(at(T0));
+    assert_eq!(text.matches("reset failed").count(), 2, "{text}");
+    assert!(!text.contains("(kernel/kmsg-during.txt:1)"), "{text}");
+    assert!(text.contains("(kernel/kmsg-during.txt:2)"), "{text}");
+    assert_eq!(result, "3 events, 2 GPU errors; first 2026-11-10T14:26:23.000Z (-1m40s), last -1m38s");
+}

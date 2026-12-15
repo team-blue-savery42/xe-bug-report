@@ -575,6 +575,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | minimal | - | `attachments/<n>-<name>/` | A file or directory given with --attach; text is redacted, binary files are not. |
 | minimal | device_access | `devices/probe.txt` | Whether each GPU completes a small memory fill (--probe; submits work to the GPU). |
 | minimal | - | `system/gpu-states.txt` | The state of each GPU as the kernel log and PCI config space show it, at the end of the run. |
+| minimal | kernel_log | `kernel/kmsg-during.txt` | Kernel messages logged while the collection ran: how the host reacted to it, not the cause. |
 
 Notes on the Linux table:
 
@@ -592,8 +593,17 @@ Notes on the Linux table:
   WSL 2 guest (`/dev/dxg` or `/usr/lib/wsl` present).
 - `xpu-smi/<dev>/crashlog/` exists only where `iclg` is installed.
 - `attachments/<n>-<name>/` exists once per `--attach`, whatever the profile, after the xpu-smi
-  views (on Windows as well, where it is the last row; on Linux `devices/probe.txt` and
-  `system/gpu-states.txt` follow it).
+  views (on Windows as well, where it is the last row; on Linux `devices/probe.txt`,
+  `system/gpu-states.txt` and `kernel/kmsg-during.txt` follow it).
+- `kernel/kmsg-during.txt` is the last row on Linux. It holds the kernel messages logged since the
+  collection started, from `/dev/kmsg` (the records after the newest one it held at the start) or,
+  when that cannot be read, from the journal of this boot (`journalctl -k -b 0 --since=@<start>`,
+  cut at the start time to the microsecond). Its first line, `result: <n> GPU error lines while
+  collecting`, counts the lines that pass the error test of `kernel/kmsg-extract.txt`, every one of
+  them: not the context lines around them and not its limit on how many are listed. The entry shows
+  what the collection itself provoked (for example the `--probe` fill), so read it as a reaction to
+  the collection, not as the cause of the problem under investigation. The timeline lists its lines
+  once: those that `kernel/kmsg.txt` has too are left out.
 - `xpu-smi/<dev>/samples.csv` is absent with `--minimal` or `--samples 0`.
 - With `--since` the previous-boot row is replaced: `kernel/kmsg.txt` covers the window across
   reboots, with a `-- next boot --` line where one begins.

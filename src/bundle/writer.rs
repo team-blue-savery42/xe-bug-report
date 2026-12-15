@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::archive::zip::{Compression, ZipWriter};
 use crate::bundle::collect::{CollectOptions, collect, remove_outstanding_temp_dirs};
@@ -108,10 +108,11 @@ pub fn partial_path(output: &Path) -> PathBuf {
 
 /// Collects every selected source into a zip at `request.output`.
 ///
-/// The sources are the table of this OS for `request.options` ([`sources::sources`]). The archive
-/// is only moved into place when it is complete; any error, a panic or the backstop leaves nothing
-/// behind. A signal does: there is no signal handler, so SIGTERM, SIGINT or SIGHUP end the process
-/// at once and leave `<output>.partial` (and a command output directory in `$TMPDIR`) behind.
+/// The sources are the table of this OS for `request.options` ([`sources::sources`]), with the start
+/// of the collection stamped on the options. The archive is only moved into place when it is
+/// complete; any error, a panic or the backstop leaves nothing behind. A signal does: there is no
+/// signal handler, so SIGTERM, SIGINT or SIGHUP end the process at once and leave
+/// `<output>.partial` (and a command output directory in `$TMPDIR`) behind.
 ///
 /// Unless `request.ignore_gpu_state` is set, the GPU states are read first and the sources that
 /// would go through a failed or wedged GPU are skipped with the reason.
@@ -121,7 +122,22 @@ pub fn write_bundle(request: &BundleRequest) -> Result<BundleResult, Error> {
         sources::GATE_DETECTION_LIMIT.min(deadline.saturating_duration_since(Instant::now()))
     });
     let (gate, note) = detect_gate(request, limit, sources::device_gate);
-    write_archive(request, sources::sources(&request.options).into(), gate, note)
+    // The start is stamped on the options the table is built from, after the detection (which can
+    // take seconds) and as late as the table allows: the row that reports what the run provoked
+    // takes it through its closure. The name lookup of `write_archive` comes after it and is inside
+    // the window.
+    let mut options = request.options.clone();
+    stamp_start(&mut options);
+    write_archive(request, sources::sources(&options).into(), gate, note)
+}
+
+/// Records now as the start of the collection: the wall clock and (Linux) the newest `/dev/kmsg` stamp.
+fn stamp_start(options: &mut SourceOptions) {
+    options.started_realtime = SystemTime::now().duration_since(UNIX_EPOCH).ok();
+    #[cfg(target_os = "linux")]
+    {
+        options.started_kmsg = sources::linux::kmsg::newest_stamp(Path::new(sources::linux::kmsg::KMSG_PATH));
+    }
 }
 
 /// Reads the GPU states with `detector` within `limit`. When it hangs or panics the gate blocks every

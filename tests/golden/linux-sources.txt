@@ -110,3 +110,4 @@ default  device_access  xpu-smi/0000-03-00.0/samples.csv             Metric samp
 minimal  -              attachments/1-kernel.spv/                    A file or directory given with --attach; text is redacted, binary files are not.
 minimal  device_access  devices/probe.txt                            Whether each GPU completes a small memory fill (--probe; submits work to the GPU).
 minimal  -              system/gpu-states.txt                        The state of each GPU as the kernel log and PCI config space show it, at the end of the run.
+minimal  kernel_log     kernel/kmsg-during.txt                       Kernel messages logged while the collection ran: how the host reacted to it, not the cause.

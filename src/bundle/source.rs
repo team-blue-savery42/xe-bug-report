@@ -543,4 +543,11 @@ pub struct SourceOptions {
     pub trace: Option<TraceRecording>,
     /// Filled by the writer with the GPU state gate, for the row that reports the states.
     pub gate: GateHandle,
+    /// The stamp of the newest `/dev/kmsg` record when the collection started, on the printk clock
+    /// (Linux), which can drift from `CLOCK_MONOTONIC`. None when the ring could not be read, and
+    /// in a listing. Set by [`crate::bundle::writer::write_bundle`] before the table is built.
+    pub started_kmsg: Option<Duration>,
+    /// When the collection started, on the wall clock since the Unix epoch: the journal's clock.
+    /// None in a listing.
+    pub started_realtime: Option<Duration>,
 }

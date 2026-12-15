@@ -8,12 +8,21 @@
 //! mapped with `system/clocks.txt`: wall = realtime − (monotonic − stamp), exact after the last
 //! resume, and before it exact only when the boot had one suspend and the log shows where it
 //! ended. Other lines before a resume are marked `~` (up to the time suspended too late).
+//!
+//! `kernel/kmsg-during.txt` holds the kernel messages logged while the collection ran, in either
+//! form. Its lines that `kernel/kmsg.txt` has too (the same stamp and text) are not repeated.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The archive entry of the timeline.
 pub const TIMELINE_NAME: &str = "timeline.txt";
+/// The kernel log of the current boot.
+const KMSG: &str = "kernel/kmsg.txt";
+/// The kernel messages logged while the collection ran: the same lines as [`KMSG`] where they
+/// overlap.
+const KMSG_DURING: &str = "kernel/kmsg-during.txt";
 /// Most events written: the first [`HEAD_EVENTS`] and the rest from the end.
 const EVENTS_MAX: usize = 2000;
 /// Events kept from the start when there are more than [`EVENTS_MAX`].
@@ -85,6 +94,10 @@ pub struct Timeline {
     pending: Vec<Pending>,
     /// Printk stamps of `PM: suspend exit` in a log without wall-clock times.
     resumes: Vec<u64>,
+    /// The stamp and text of every event of [`KMSG`], so that [`KMSG_DURING`] does not repeat it.
+    seen: HashSet<(u64, String)>,
+    /// The last event of [`KMSG`] with its stamp, for the repeat check of [`KMSG_DURING`].
+    last_kmsg: Option<(String, u64)>,
     /// Entries whose events were cut at [`PER_ENTRY_MAX`].
     cut: Vec<String>,
 }
@@ -303,7 +316,7 @@ impl Timeline {
         let Ok(text) = std::str::from_utf8(data) else { return };
         match path {
             "system/clocks.txt" => self.clocks = parse_clocks(text),
-            "kernel/kmsg.txt" | "kernel/kmsg-prev-boot.txt" => self.observe_kernel_log(path, text),
+            KMSG | KMSG_DURING | "kernel/kmsg-prev-boot.txt" => self.observe_kernel_log(path, text),
             "tools/coredumpctl.txt" => self.observe_crashes(path, text),
             _ if path.starts_with("dumps/") && path.contains("/devcoredump-") => {
                 self.observe_dump(path, text);
@@ -318,7 +331,8 @@ impl Timeline {
     fn observe_kernel_log(&mut self, path: &str, text: &str) {
         let mut taken = 0;
         let mut last: Option<(i64, usize)> = None;
-        let mut previous: Option<(String, u64)> = None;
+        // The run's log continues `kernel/kmsg.txt`: a line repeated across the start counts as one.
+        let mut previous = if path == KMSG_DURING { self.last_kmsg.take() } else { None };
         for (index, line) in text.lines().enumerate() {
             let Some((stamp, wall, message)) = parse_kernel_line(line) else { continue };
             if let Some(micros) = wall {
@@ -335,6 +349,14 @@ impl Timeline {
                 continue;
             }
             previous = Some((shown.clone(), stamp));
+            // Both rely on the table order: `kernel/kmsg.txt` is archived before the run's log.
+            if path == KMSG_DURING && self.seen.contains(&(stamp, shown.clone())) {
+                continue;
+            }
+            // Only an event that is shown can hide the same one in the run's log.
+            if path == KMSG && taken < PER_ENTRY_MAX {
+                self.seen.insert((stamp, shown.clone()));
+            }
             let origin = format!("{path}:{}", index + 1);
             match wall {
                 Some(micros) => self.push(
@@ -343,12 +365,15 @@ impl Timeline {
                     Event { micros, approx: false, kind, text: cut(&shown), origin },
                 ),
                 // Only this boot's log can come from /dev/kmsg; the previous boot's is the journal's.
-                None if path == "kernel/kmsg.txt" && taken < PER_ENTRY_MAX => {
+                None if path != "kernel/kmsg-prev-boot.txt" && taken < PER_ENTRY_MAX => {
                     taken += 1;
                     self.pending.push(Pending { stamp, kind, text: cut(&shown), origin });
                 }
                 None => {}
             }
+        }
+        if path == KMSG {
+            self.last_kmsg = previous;
         }
         // When the previous boot ended: its last line, whatever it says.
         if path == "kernel/kmsg-prev-boot.txt"
@@ -425,6 +450,14 @@ impl Timeline {
             return Vec::new();
         }
         let count = self.pending.len();
+        let mut entries: Vec<(String, usize)> = Vec::new();
+        for pending in &self.pending {
+            let entry = pending.origin.rsplit_once(':').map_or(pending.origin.as_str(), |(entry, _)| entry);
+            match entries.iter_mut().find(|(name, _)| name == entry) {
+                Some((_, lines)) => *lines += 1,
+                None => entries.push((entry.to_owned(), 1)),
+            }
+        }
         let (Some(realtime), Some(monotonic)) = (self.clocks.realtime, self.clocks.monotonic) else {
             return vec![format!(
                 "{count} kernel lines have the printk stamp only and system/clocks.txt is missing: they are left out"
@@ -454,9 +487,14 @@ impl Timeline {
                 origin: pending.origin,
             });
         }
-        let mut notes = vec![format!(
-            "kernel/kmsg.txt has printk stamps only (read from /dev/kmsg); its {count} lines are mapped with system/clocks.txt"
-        )];
+        let mut notes: Vec<String> = entries
+            .iter()
+            .map(|(entry, lines)| {
+                format!(
+                    "{entry} has printk stamps only (read from /dev/kmsg); its {lines} lines are mapped with system/clocks.txt"
+                )
+            })
+            .collect();
         if approximate > 0 {
             notes.push(format!(
                 "{approximate} of them are from before a resume and marked ~: they may be up to {} s too late",
