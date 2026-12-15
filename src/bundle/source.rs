@@ -81,6 +81,30 @@ impl Gate {
         [Gate::None, Gate::KernelLog, Gate::DeviceAccess, Gate::Root, Gate::SysAdmin, Gate::Elevated];
 }
 
+/// What a source goes through besides plain files: decides whether an unhealthy GPU blocks it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Touch {
+    /// Plain files and tools that do not open a GPU.
+    #[default]
+    None,
+    /// Reads through the kernel driver of this GPU (sysfs attributes that need the GT, debugfs,
+    /// PMT, drm-ras).
+    Driver(PciAddress),
+    /// Opens or initialises every GPU of the host (Level Zero, OpenCL, Vulkan, xpu-smi, fdinfo).
+    AllGpus,
+}
+
+/// Decides, from the GPUs' health, whether a source may run.
+///
+/// Both methods run on the collection thread: they must not block and must read only bounded
+/// data. Implementors derive `Debug` (a supertrait, so `CollectOptions` stays `Debug`).
+pub trait DeviceGate: Send + Sync + std::fmt::Debug {
+    /// Takes in what the kernel logged since the last call. A state only ever gets worse.
+    fn refresh(&self);
+    /// `None`: the source may run. `Some(reason)`: skip it with this reason.
+    fn verdict(&self, touch: Touch) -> Option<String>;
+}
+
 /// Whether a source is redacted as text or written as-is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Content {
@@ -266,6 +290,8 @@ pub struct Source {
     pub identifying: bool,
     /// Guard group; default "host", devices "device:<bdf>".
     pub group: String,
+    /// What the source goes through; the device gate skips it when that GPU is unhealthy.
+    pub touch: Touch,
     /// Non-empty: keep only lines containing one (case-insensitive).
     pub keep_lines: Vec<String>,
     /// Output containing it -> Truncated with gate.
@@ -291,6 +317,7 @@ impl Source {
             content: Content::Text,
             identifying: false,
             group: "host".to_owned(),
+            touch: Touch::None,
             keep_lines: Vec::new(),
             denied_marker: None,
             unsupported_marker: None,
@@ -370,6 +397,12 @@ impl Source {
     /// Sets the guard group.
     pub fn group(mut self, g: &str) -> Self {
         self.group = g.to_owned();
+        self
+    }
+    /// Sets what the source goes through ([`Touch`]).
+    #[must_use]
+    pub fn touches(mut self, touch: Touch) -> Self {
+        self.touch = touch;
         self
     }
     /// Keeps only lines containing one of `needles` (case-insensitive).

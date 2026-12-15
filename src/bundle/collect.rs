@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use crate::archive::zip::valid_entry_name;
 use crate::bundle::source::{
-    Content, Gate, Keep, Produced, ReadOutcome, ReadResult, Reader, Source, Spec, Status,
+    Content, DeviceGate, Gate, Keep, Produced, ReadOutcome, ReadResult, Reader, Source, Spec, Status, Touch,
 };
 use crate::bundle::writer::Artifact;
 use crate::error::Error;
@@ -72,6 +72,8 @@ pub struct CollectOptions {
     pub xpu_smi: Option<PathBuf>,
     /// When reached, the remaining sources are skipped "collector deadline reached".
     pub deadline: Option<Instant>,
+    /// Skips the sources that go through an unhealthy GPU; None runs everything.
+    pub device_gate: Option<Arc<dyn DeviceGate>>,
 }
 
 /// Receives each collected entry (name, bytes ready for the archive); an error stops collection.
@@ -108,6 +110,7 @@ fn collect_with_limit(
         artifacts: Vec::new(),
         written: RESERVED_ENTRIES.iter().map(|name| (*name).to_owned()).collect(),
         error: None,
+        gate_group: None,
     };
     for index in 0..count {
         if collector.error.is_some() {
@@ -504,6 +507,8 @@ struct Collector<'s, 't> {
     written: HashSet<String>,
     /// The sink's error; collection stops.
     error: Option<Error>,
+    /// The group of the source that last made the device gate refresh.
+    gate_group: Option<String>,
 }
 
 impl Collector<'_, '_> {
@@ -548,6 +553,20 @@ impl Collector<'_, '_> {
         let mut artifact = make_artifact(source);
         if source.identifying && self.options.rules.any() {
             return vec![artifact.with(Status::Skipped, REDACTION_REASON)];
+        }
+        if source.touch != Touch::None
+            && let Some(gate) = self.options.device_gate.as_deref()
+        {
+            // The sources of a group follow each other, so one refresh covers them all. A source
+            // that makes a GPU fail mid-group is only seen by the next group's refresh, so risky
+            // sources belong in a group of their own.
+            if self.gate_group.as_deref() != Some(source.group.as_str()) {
+                gate.refresh();
+                self.gate_group = Some(source.group.clone());
+            }
+            if let Some(reason) = gate.verdict(source.touch) {
+                return vec![artifact.with(Status::Skipped, reason)];
+            }
         }
         // A missing tool is "not found", never a missing privilege (so before the availability check).
         if matches!(source.spec, Spec::XpuSmi { .. }) && self.options.xpu_smi.is_none() {

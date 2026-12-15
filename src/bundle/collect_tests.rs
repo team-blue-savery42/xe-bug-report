@@ -5,9 +5,11 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::bundle::source::Profile;
+use crate::pci::PciAddress;
 use crate::redact::{Context, Rules};
 
 /// A read limit short enough for the hang tests.
@@ -1399,4 +1401,159 @@ fn a_truncated_builtin_loses_a_trailing_fragment() {
     let whole = builtin("w.txt", |_| vec![produced("w.txt", Status::Truncated, "t", "needs more")]);
     let out = run(vec![whole]);
     assert_eq!(out.text("w.txt"), "");
+}
+
+// ---- the device gate ----
+
+/// Blocks `Driver(blocked)` and, when `all_blocked` is set, `AllGpus`; counts the refreshes.
+#[derive(Debug)]
+struct FakeGate {
+    blocked: PciAddress,
+    all_blocked: bool,
+    refreshes: AtomicUsize,
+}
+
+impl FakeGate {
+    fn new(blocked: &str, all_blocked: bool) -> Arc<Self> {
+        Arc::new(Self {
+            blocked: PciAddress::parse(blocked).unwrap(),
+            all_blocked,
+            refreshes: AtomicUsize::new(0),
+        })
+    }
+
+    fn refreshes(&self) -> usize {
+        self.refreshes.load(Ordering::SeqCst)
+    }
+}
+
+impl DeviceGate for FakeGate {
+    fn refresh(&self) {
+        self.refreshes.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn verdict(&self, touch: Touch) -> Option<String> {
+        match touch {
+            Touch::Driver(address) if address == self.blocked => Some(format!("{address} is wedged")),
+            Touch::AllGpus if self.all_blocked => Some("a GPU is wedged".to_owned()),
+            _ => None,
+        }
+    }
+}
+
+fn gated_options(gate: &Arc<FakeGate>) -> CollectOptions {
+    let device_gate: Arc<dyn DeviceGate> = Arc::clone(gate) as Arc<dyn DeviceGate>;
+    CollectOptions { device_gate: Some(device_gate), ..plain_options() }
+}
+
+#[test]
+fn a_gate_skips_exactly_the_sources_that_touch_the_blocked_gpu() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(&tmp.path().join("f"), "x");
+    let path = tmp.path().join("f");
+    let bad = PciAddress::parse("0000:03:00.0").unwrap();
+    let good = PciAddress::parse("0000:04:00.0").unwrap();
+    let sources = vec![
+        file_source("a/plain", &path),
+        file_source("a/bad", &path).touches(Touch::Driver(bad)),
+        file_source("a/good", &path).touches(Touch::Driver(good)),
+        sh_source("a/all", "echo x").touches(Touch::AllGpus),
+        builtin("a/builtin", |_| panic!("must not run")).touches(Touch::Driver(bad)),
+    ];
+    let gate = FakeGate::new("0000:03:00.0", false);
+    let out = collect_with(sources, &gated_options(&gate), FILE_READ_LIMIT);
+    let statuses: Vec<Status> = out.artifacts.iter().map(|a| a.status).collect();
+    assert_eq!(
+        statuses,
+        [Status::Collected, Status::Skipped, Status::Collected, Status::Collected, Status::Skipped]
+    );
+    assert_eq!(out.artifacts[1].reason, "0000:03:00.0 is wedged");
+    assert_eq!(out.artifacts[1].gate, Gate::None);
+    assert_eq!(out.artifacts[4].reason, "0000:03:00.0 is wedged");
+    assert_eq!(out.order, ["a/plain", "a/good", "a/all"]);
+}
+
+#[test]
+fn an_all_gpus_source_is_skipped_when_any_gpu_is_blocked() {
+    let gate = FakeGate::new("0000:03:00.0", true);
+    let sources = vec![sh_source("a/all", "echo x").touches(Touch::AllGpus)];
+    let out = collect_with(sources, &gated_options(&gate), FILE_READ_LIMIT);
+    assert_eq!(out.artifacts[0].status, Status::Skipped);
+    assert_eq!(out.artifacts[0].reason, "a GPU is wedged");
+    assert!(out.files.is_empty());
+}
+
+#[test]
+fn without_a_gate_tagged_sources_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(&tmp.path().join("f"), "x");
+    let bad = PciAddress::parse("0000:03:00.0").unwrap();
+    let source = file_source("a/bad", &tmp.path().join("f")).touches(Touch::Driver(bad));
+    assert_eq!(run_one(source).status, Status::Collected);
+}
+
+#[test]
+fn the_gate_refreshes_once_per_group_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(&tmp.path().join("f"), "x");
+    let path = tmp.path().join("f");
+    let any = Touch::AllGpus;
+    let sources = vec![
+        file_source("a/untagged", &path).group("g0"),
+        file_source("a/1", &path).group("g1").touches(any),
+        file_source("a/2", &path).group("g1").touches(any),
+        file_source("a/untagged2", &path).group("g2"),
+        file_source("a/3", &path).group("g2").touches(any),
+        file_source("a/4", &path).group("g1").touches(any),
+        file_source("a/5", &path).group("g1").touches(any),
+    ];
+    let gate = FakeGate::new("0000:03:00.0", false);
+    collect_with(sources, &gated_options(&gate), FILE_READ_LIMIT);
+    // g1, g2, g1: sources without a touch neither refresh nor reset the group.
+    assert_eq!(gate.refreshes(), 3);
+}
+
+#[test]
+fn a_gate_is_not_refreshed_when_no_source_touches_a_gpu() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(&tmp.path().join("f"), "x");
+    let path = tmp.path().join("f");
+    let gate = FakeGate::new("0000:03:00.0", true);
+    let sources = vec![file_source("a/1", &path), sh_source("a/2", "echo x")];
+    let out = collect_with(sources, &gated_options(&gate), FILE_READ_LIMIT);
+    assert_eq!(gate.refreshes(), 0);
+    assert!(out.artifacts.iter().all(|a| a.status == Status::Collected));
+}
+
+/// Panics in `refresh` or in `verdict`.
+#[derive(Debug)]
+struct PanickingGate {
+    in_refresh: bool,
+}
+
+impl DeviceGate for PanickingGate {
+    fn refresh(&self) {
+        assert!(!self.in_refresh, "refresh failed");
+    }
+
+    fn verdict(&self, _: Touch) -> Option<String> {
+        assert!(self.in_refresh, "verdict failed");
+        None
+    }
+}
+
+#[test]
+fn a_panicking_gate_fails_the_source_and_collection_goes_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(&tmp.path().join("f"), "x");
+    let path = tmp.path().join("f");
+    for in_refresh in [true, false] {
+        let device_gate: Arc<dyn DeviceGate> = Arc::new(PanickingGate { in_refresh });
+        let options = CollectOptions { device_gate: Some(device_gate), ..plain_options() };
+        let sources = vec![file_source("a/1", &path).touches(Touch::AllGpus), file_source("a/2", &path)];
+        let out = collect_with(sources, &options, FILE_READ_LIMIT);
+        assert_eq!(out.artifacts[0].status, Status::Failed, "{:?}", out.artifacts[0]);
+        assert_eq!(out.artifacts[1].status, Status::Collected);
+        assert_eq!(out.order, ["a/2"]);
+    }
 }
