@@ -30,6 +30,10 @@ pub const EPROTONOSUPPORT: i32 = libc::EPROTONOSUPPORT;
 pub const EAFNOSUPPORT: i32 = libc::EAFNOSUPPORT;
 /// `ENODEV`: a driver file that does not apply to this device (an eDP PSR status without eDP).
 pub const ENODEV: i32 = libc::ENODEV;
+/// `ETIMEDOUT`: the device did not answer a request in time.
+pub const ETIMEDOUT: i32 = libc::ETIMEDOUT;
+/// `ENXIO`: no such device or address.
+pub const ENXIO: i32 = libc::ENXIO;
 
 /// The signal [`on_interrupt`] caught while an [`InterruptGuard`] is installed; 0 for none.
 static INTERRUPTED: AtomicI32 = AtomicI32::new(0);

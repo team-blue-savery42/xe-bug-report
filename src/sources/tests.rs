@@ -248,6 +248,9 @@ fn device_sources_carry_the_device_group_and_directory() {
                 // The PMT crash logs are read by intel_vsec, not the GPU driver.
                 let expected = if source.rel_path.contains("/pmt-crashlog") {
                     format!("{group}:pmt")
+                } else if source.rel_path == format!("dumps/{dir}/") {
+                    // Saved buffers: I/O errors of the device must not skip them.
+                    format!("{group}:dumps")
                 } else {
                     group.clone()
                 };

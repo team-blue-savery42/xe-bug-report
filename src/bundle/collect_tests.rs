@@ -1679,3 +1679,227 @@ fn a_checkpoint_error_stops_the_collection() {
     assert!(matches!(result, Err(Error::OutputUnwritable { .. })), "{result:?}");
     assert_eq!(log, ["checkpoint", "+a/1", "+a/2", "checkpoint"]);
 }
+
+// ---- device I/O errors ----
+
+const DEVICE: &str = "device:0000:03:00.0";
+const STOPPED: &str = "the device stopped answering: 3 reads failed with I/O errors";
+
+fn failed_read(code: i32) -> ReadResult {
+    ReadResult {
+        outcome: ReadOutcome::Failed,
+        error: format!("os error {code}"),
+        os_error: Some(code),
+        ..ReadResult::default()
+    }
+}
+
+fn read_eio(_: &Path, _: Bytes, _: Keep) -> ReadResult {
+    failed_read(crate::sys::unix::EIO)
+}
+
+fn read_etimedout(_: &Path, _: Bytes, _: Keep) -> ReadResult {
+    failed_read(crate::sys::unix::ETIMEDOUT)
+}
+
+fn read_eacces(_: &Path, _: Bytes, _: Keep) -> ReadResult {
+    failed_read(crate::sys::unix::EACCES)
+}
+
+fn reading(sources: Vec<Source>, read_file: ReadFile) -> Vec<Artifact> {
+    let mut sink = |_: &str, _: &[u8]| Ok(());
+    collect_reading(sources.into(), &plain_options(), &mut sink, &mut || Ok(()), FILE_READ_LIMIT, read_file)
+        .unwrap()
+}
+
+fn device_files(count: usize, group: &str) -> Vec<Source> {
+    (0..count).map(|n| file_source(&format!("d/{n}.txt"), Path::new("/nonexistent")).group(group)).collect()
+}
+
+#[test]
+fn three_io_errors_open_a_device_group() {
+    let artifacts = reading(device_files(4, DEVICE), read_eio);
+    for artifact in &artifacts[..3] {
+        assert_eq!(artifact.status, Status::Failed);
+        assert_eq!(artifact.reason, format!("os error {}", crate::sys::unix::EIO));
+    }
+    assert_eq!(artifacts[3].status, Status::Skipped);
+    assert_eq!(artifacts[3].reason, STOPPED);
+}
+
+#[test]
+fn a_timeout_errno_counts_as_an_io_error() {
+    let artifacts = reading(device_files(4, DEVICE), read_etimedout);
+    assert_eq!(artifacts[3].reason, STOPPED);
+}
+
+#[test]
+fn other_errors_do_not_open_a_device_group() {
+    let artifacts = reading(device_files(5, DEVICE), read_eacces);
+    assert!(artifacts.iter().all(|a| a.status == Status::Failed));
+}
+
+#[test]
+fn io_errors_never_open_a_host_group() {
+    let artifacts = reading(device_files(5, "host"), read_eio);
+    assert!(artifacts.iter().all(|a| a.status == Status::Failed));
+}
+
+#[test]
+fn io_errors_of_one_device_leave_another_alone() {
+    let mut sources = device_files(3, DEVICE);
+    sources.push(file_source("other.txt", Path::new("/nonexistent")).group("device:0000:04:00.0"));
+    let artifacts = reading(sources, read_eio);
+    assert_eq!(artifacts[3].status, Status::Failed);
+}
+
+#[test]
+fn a_tree_walk_counts_io_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    for name in ["a", "b", "c", "d"] {
+        write(&tmp.path().join(name), "x");
+    }
+    let tree = Source::tree("t/", tmp.path(), &["*"], Profile::Minimal, "test").group(DEVICE);
+    let after = file_source("after.txt", Path::new("/nonexistent")).group(DEVICE);
+    let artifacts = reading(vec![tree, after], read_eio);
+    assert_eq!(artifacts[1].status, Status::Skipped);
+    assert_eq!(artifacts[1].reason, STOPPED);
+}
+
+#[test]
+fn a_builtin_reading_through_the_guard_counts_io_errors() {
+    let probe = builtin("b.txt", |reader| {
+        let errors: Vec<String> =
+            (0..4).map(|_| reader.read(Path::new("/nonexistent"), Bytes::kib(1), Keep::Head).error).collect();
+        vec![produced("b.txt", Status::Collected, &errors.join("|"), "")]
+    })
+    .group(DEVICE);
+    let after = file_source("after.txt", Path::new("/nonexistent")).group(DEVICE);
+    let mut files = BTreeMap::new();
+    let artifacts = {
+        let mut sink = |name: &str, data: &[u8]| {
+            files.insert(name.to_owned(), data.to_vec());
+            Ok(())
+        };
+        collect_reading(
+            vec![probe, after].into(),
+            &plain_options(),
+            &mut sink,
+            &mut || Ok(()),
+            FILE_READ_LIMIT,
+            read_eio,
+        )
+        .unwrap()
+    };
+    let text = String::from_utf8_lossy(&files["b.txt"]).into_owned();
+    let errors: Vec<&str> = text.split('|').collect();
+    assert_eq!(errors[2], format!("os error {}", crate::sys::unix::EIO));
+    assert_eq!(errors[3], STOPPED);
+    assert_eq!(artifacts[1].status, Status::Skipped);
+    assert_eq!(artifacts[1].reason, STOPPED);
+}
+
+fn read_enodev(_: &Path, _: Bytes, _: Keep) -> ReadResult {
+    failed_read(crate::sys::unix::ENODEV)
+}
+
+fn read_enxio(_: &Path, _: Bytes, _: Keep) -> ReadResult {
+    failed_read(crate::sys::unix::ENXIO)
+}
+
+/// Succeeds for a file named `ok`, fails with EIO for any other.
+fn read_ok_or_eio(path: &Path, _: Bytes, _: Keep) -> ReadResult {
+    if path.file_name().is_some_and(|name| name == "ok") {
+        ReadResult { outcome: ReadOutcome::Read, data: b"x".to_vec(), ..ReadResult::default() }
+    } else {
+        failed_read(crate::sys::unix::EIO)
+    }
+}
+
+/// A builtin that reads `/nonexistent` `count` times and reports each error text.
+fn repeated_reads(rel: &str, count: usize) -> Source {
+    builtin(rel, move |reader| {
+        let errors: Vec<String> = (0..count)
+            .map(|_| reader.read(Path::new("/nonexistent"), Bytes::kib(1), Keep::Head).error)
+            .collect();
+        vec![produced("b.txt", Status::Collected, &errors.join("|"), "")]
+    })
+}
+
+#[test]
+fn enxio_counts_as_an_io_error() {
+    let artifacts = reading(device_files(4, DEVICE), read_enxio);
+    assert_eq!(artifacts[3].reason, STOPPED);
+}
+
+#[test]
+fn enodev_from_attribute_reads_counts_but_not_from_builtins() {
+    let artifacts = reading(device_files(4, DEVICE), read_enodev);
+    assert_eq!(artifacts[3].reason, STOPPED);
+
+    // A driver file for hardware the device lacks answers ENODEV on a healthy GPU.
+    let sources = vec![
+        repeated_reads("b.txt", 5).group(DEVICE),
+        file_source("after.txt", Path::new("/nonexistent")).group(DEVICE),
+    ];
+    let mut files = BTreeMap::new();
+    let artifacts = {
+        let mut sink = |name: &str, data: &[u8]| {
+            files.insert(name.to_owned(), data.to_vec());
+            Ok(())
+        };
+        collect_reading(
+            sources.into(),
+            &plain_options(),
+            &mut sink,
+            &mut || Ok(()),
+            FILE_READ_LIMIT,
+            read_enodev,
+        )
+        .unwrap()
+    };
+    assert!(!String::from_utf8_lossy(&files["b.txt"]).contains("stopped answering"));
+    assert_eq!(artifacts[1].status, Status::Failed);
+}
+
+#[test]
+fn only_consecutive_io_errors_open_the_group() {
+    let bad = |n: usize| file_source(&format!("bad{n}.txt"), Path::new("/nonexistent/bad")).group(DEVICE);
+    let ok = |n: usize| file_source(&format!("ok{n}.txt"), Path::new("/nonexistent/ok")).group(DEVICE);
+    let sources = vec![bad(0), bad(1), ok(0), bad(2), bad(3), bad(4), bad(5)];
+    let artifacts = reading(sources, read_ok_or_eio);
+    let statuses: Vec<Status> = artifacts.iter().map(|a| a.status).collect();
+    use Status::{Collected, Failed, Skipped};
+    // EIO, EIO, read (the count starts again), EIO, EIO, EIO opens the group, the next is skipped.
+    assert_eq!(statuses, [Failed, Failed, Collected, Failed, Failed, Failed, Skipped]);
+    assert_eq!(artifacts[6].reason, STOPPED);
+}
+
+#[test]
+fn a_tree_walk_cut_short_by_io_errors_is_truncated_with_the_reason() {
+    let tmp = tempfile::tempdir().unwrap();
+    for name in ["ok", "p", "q", "r", "s"] {
+        write(&tmp.path().join(name), "x");
+    }
+    let tree = Source::tree("t/", tmp.path(), &["*"], Profile::Minimal, "test").group(DEVICE);
+    let artifact = reading(vec![tree], read_ok_or_eio).remove(0);
+    assert_eq!(artifact.status, Status::Truncated);
+    assert_eq!(artifact.reason, STOPPED);
+}
+
+#[test]
+fn a_group_opened_by_a_timeout_keeps_the_timeout_reason() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fifo = tmp.path().join("fifo");
+    if !make_fifo(&fifo) {
+        return;
+    }
+    let sources = vec![
+        file_source("a.txt", &fifo).group(DEVICE),
+        file_source("b.txt", Path::new("/nonexistent")).group(DEVICE),
+    ];
+    let out = collect_with(sources, &plain_options(), SHORT_LIMIT);
+    assert_eq!(out.artifacts[0].status, Status::TimedOut);
+    assert_eq!(out.artifacts[1].status, Status::Skipped);
+    assert_eq!(out.artifacts[1].reason, earlier_read_reason(SHORT_LIMIT));
+}

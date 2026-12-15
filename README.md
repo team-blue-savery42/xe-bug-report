@@ -1385,13 +1385,21 @@ A GPU problem often comes with a hung driver, and a hung read must not hang the 
   process group (Linux) or job object (Windows) at the limit.
 - Sources are grouped: the sources of one GPU form a group; on Linux the user-mode tools
   (`vulkaninfo`, `eglinfo`, `clinfo`, `vainfo`, ...) form another, the scan for processes that hold
-  the GPU open, the DRM master lookup and the activity sample a third and the reading of the user's home and working directory files a fourth,
-  because those open the render node, read driver statistics or may stall on a network file system;
-  all the others (host files, other host tools) form the last. When one read in a group does not
-  return in time, the helper is abandoned, that source is recorded as `timed_out`, and the remaining
-  sources of the group are skipped with `an earlier read in this group did not return within 5 s`
-  instead of hanging too. A child process that runs into its time limit does the same for its
+  the GPU open, the DRM master lookup and the activity sample a third and the reading of the user's
+  home and working directory files a fourth, because those open the render node, read driver
+  statistics or may stall on a network file system; all the others (host files, other host tools)
+  form the last. When one read in a group does not return in time, the helper is abandoned, that
+  source is recorded as `timed_out`, and the remaining sources of the group are skipped with `an
+  earlier read in this group did not return within 5 s` instead of hanging too. A child process that runs into its time limit does the same for its
   group, except in the shared host group. Sources of other groups are collected normally.
+- A GPU that has stopped answering fails fast, not slowly: after 3 reads in a row of one GPU's group
+  that fail with an I/O error (`EIO`, `ETIMEDOUT`, `ENXIO`, or `ENODEV` from a sysfs attribute),
+  the rest of that GPU's group is skipped with `the device stopped answering: 3 reads failed with
+  I/O errors`. A read that succeeds starts the count again; `ENODEV` from a driver file for
+  hardware the GPU does not have (the eDP files of a GPU without eDP) is not counted; the host and
+  tool groups are not affected. The device coredumps and the i915 error state in `dumps/<dev>/` and
+  the firmware crash logs are saved data, not reads of the hardware, and have groups of their own,
+  so they are still collected. Linux only.
 - `--timeout` bounds the whole run (default 600 seconds, `0` disables it). When it is reached, the
   remaining sources are recorded as `skipped` ("collector deadline reached") and the archive is still
   finished and written.
