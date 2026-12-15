@@ -571,6 +571,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | default | - | `tools/icpx-version.txt` | Compiler version. |
 | default | - | `tools/coredumpctl.txt` | Recent user-space crashes (time, process, signal, program name). |
 | full | - | `tools/coredump-*.txt` | Crash reports with stack traces of recent crashes in the GPU runtime libraries. |
+| default | root | `tools/active-traces.txt` | Trace buffers already recording GPU events or running a tracer, with the tail of each. |
 | minimal | root | `tools/gpu-trace.txt` | The trace-cmd calls of --trace, their output and how long the recording ran. |
 | minimal | root | `tools/gpu-trace.dat` | Tracepoints of the GPU drivers, scheduler and fences recorded by --trace. |
 | minimal | device_access | `xpu-smi/discovery.json` | Devices as the driver reports them. |
@@ -939,6 +940,20 @@ Notes on the Linux table:
 - `tools/gpu-trace.txt` and `tools/gpu-trace.dat` exist only with `--trace`, whatever the
   profile, and `tools/unitrace-version.txt` only where `unitrace` is installed (see
   [Application traces](#application-traces-unitrace)).
+- `tools/active-traces.txt` lists the trace buffers the kernel already has, the top-level one and each
+  `instances/*` of tracefs (`/sys/kernel/tracing`, else `/sys/kernel/debug/tracing`), with their
+  `tracing_on`, `current_tracer`, `buffer_size_kb` and the number of enabled events in `set_event`.
+  A buffer records GPU events when `set_event` has an `xe:`, `i915:`, `drm:`, `gpu_scheduler:` or
+  `dma_fence:` event, or when its tracer is not `nop`; the tail of its `trace` file is copied as
+  `tools/active-trace-top.txt` or `tools/active-trace-instances-<name>.txt`: the newest events within
+  the cap (1 MiB, 64 MiB with `--full`), taken from a full render of the buffer, so a trace someone
+  started before the hang is not lost. At most 64 instances are examined; the summary counts the
+  rest. Nothing is written to tracefs, and `trace_pipe` is never opened because reading it consumes
+  the events. Opening `trace` pauses that instance's recording until the file is closed only when its
+  `options/pause-on-trace` is set; it is off by default, but the latency tracers (`irqsoff`,
+  `preemptoff`, `preemptirqsoff`) set it, so such a buffer pauses while it is copied. With `--trace`
+  the top-level buffer is skipped: `trace-cmd reset` normally leaves it idle, and if the reset failed
+  its events are already in `tools/gpu-trace.dat`. Needs root.
 - `tools/coredump-<n>.txt` (`--full`, where `coredumpctl` is installed): of the 3 newest crashes in
   the `coredumpctl list` window (`--since` applies), the crash reports (`coredumpctl info`) whose
   stack trace has a frame in `libze_intel_gpu`, `libze_loader`, `libigc`, `libigdrcl`, `libOpenCL`

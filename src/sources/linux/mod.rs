@@ -40,6 +40,7 @@ pub mod state;
 pub mod system;
 pub mod text;
 pub mod trace;
+pub mod tracefs;
 pub mod usermode;
 pub mod wsl;
 
@@ -1163,6 +1164,24 @@ fn tool_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
             .group(TOOL_GROUP),
         );
     }
+    let cap = tracefs::trace_cap(options.profile);
+    let skip_top = options.trace.is_some();
+    out.push(
+        builtin(
+            tracefs::SUMMARY_REL_PATH,
+            move |reader| {
+                let roots: Vec<_> = tracefs::tracefs_roots().collect();
+                tracefs::active_traces(reader, &roots, tracefs::Limits { cap, skip_top })
+            },
+            Profile::Default,
+            "Trace buffers already recording GPU events or running a tracer, with the tail of each.",
+        )
+        .gate(Gate::Root)
+        .cap(cap)
+        .tail()
+        .timeout(tracefs::SOURCE_TIMEOUT)
+        .group(tracefs::GROUP),
+    );
     if let Some(recording) = &options.trace {
         out.extend(trace::sources(recording, system::is_root));
     }
