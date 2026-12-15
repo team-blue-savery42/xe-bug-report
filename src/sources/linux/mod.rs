@@ -2,8 +2,8 @@
 //! The Linux source table and host facts.
 //!
 //! One table row is one [`Source`]. Rows follow the order of `tests/golden/linux-sources.txt`:
-//! system, kernel, per-device, PCI, packages and tools. The xpu-smi views are appended by
-//! [`crate::sources`], after this table.
+//! system, kernel, per-device, PCI, packages and tools. [`crate::sources`] appends the xpu-smi
+//! views after this table, then the attachments, [`probe_source`] and the report of the states.
 
 pub mod activity;
 pub mod coredump;
@@ -1129,24 +1129,30 @@ fn tool_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
     if let Some(recording) = &options.trace {
         out.extend(trace::sources(recording, system::is_root));
     }
-    // Last of the host sources: it submits work to the GPU, so nothing that only reads should wait
-    // behind it. A guard group of its own, so a hung tool before it does not skip it.
-    if options.probe {
-        out.push(
-            builtin(
-                "devices/probe.txt",
-                |_| liveness::liveness_probe("devices/probe.txt"),
-                Profile::Minimal,
-                "Whether each GPU completes a small memory fill (--probe; submits work to the GPU).",
-            )
-            .gate(Gate::DeviceAccess)
-            .available(system::any_render_node_accessible)
-            .timeout(liveness::SOURCE_TIMEOUT)
-            .touches(Touch::AllGpus)
-            .group(PROBE_GROUP),
-        );
-    }
     out
+}
+
+/// The `--probe` row, when asked for: the only source that submits work to a GPU.
+///
+/// [`crate::sources::sources_with`] puts it after every other source that reads, and the archive
+/// is flushed to disk before it runs, so a host that crashes during the fill keeps what was
+/// collected. It has a guard group of its own, so a hung tool before it does not skip it.
+#[must_use]
+pub fn probe_source(options: &SourceOptions) -> Option<Source> {
+    options.probe.then(|| {
+        builtin(
+            "devices/probe.txt",
+            |_| liveness::liveness_probe("devices/probe.txt"),
+            Profile::Minimal,
+            "Whether each GPU completes a small memory fill (--probe; submits work to the GPU).",
+        )
+        .gate(Gate::DeviceAccess)
+        .available(system::any_render_node_accessible)
+        .timeout(liveness::SOURCE_TIMEOUT)
+        .touches(Touch::AllGpus)
+        .group(PROBE_GROUP)
+        .checkpoint()
+    })
 }
 
 /// The Linux table for `options` and the tools installed on the host, in order, before profile

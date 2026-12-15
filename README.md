@@ -561,7 +561,6 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | full | - | `tools/coredump-*.txt` | Crash reports with stack traces of recent crashes in the GPU runtime libraries. |
 | minimal | root | `tools/gpu-trace.txt` | The trace-cmd calls of --trace, their output and how long the recording ran. |
 | minimal | root | `tools/gpu-trace.dat` | Tracepoints of the GPU drivers, scheduler and fences recorded by --trace. |
-| minimal | device_access | `devices/probe.txt` | Whether each GPU completes a small memory fill (--probe; submits work to the GPU). |
 | minimal | device_access | `xpu-smi/discovery.json` | Devices as the driver reports them. |
 | default | device_access | `xpu-smi/topology.txt` | GPU, NIC and CPU affinity matrix. |
 | default | root | `xpu-smi/<dev>/discovery.json` | Detailed properties of the device. |
@@ -574,6 +573,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | default | root | `xpu-smi/<dev>/crashlog/` | Firmware crash log records. |
 | default | device_access | `xpu-smi/<dev>/samples.csv` | Metric samples taken one second apart. |
 | minimal | - | `attachments/<n>-<name>/` | A file or directory given with --attach; text is redacted, binary files are not. |
+| minimal | device_access | `devices/probe.txt` | Whether each GPU completes a small memory fill (--probe; submits work to the GPU). |
 | minimal | - | `system/gpu-states.txt` | The state of each GPU as the kernel log and PCI config space show it, at the end of the run. |
 
 Notes on the Linux table:
@@ -591,8 +591,9 @@ Notes on the Linux table:
 - `system/selinux-denials.txt` exists only where SELinux is active, and `system/wsl.txt` only in a
   WSL 2 guest (`/dev/dxg` or `/usr/lib/wsl` present).
 - `xpu-smi/<dev>/crashlog/` exists only where `iclg` is installed.
-- `attachments/<n>-<name>/` exists once per `--attach`, whatever the profile, last in the table (on
-  Windows as well; on Linux only `system/gpu-states.txt` follows it).
+- `attachments/<n>-<name>/` exists once per `--attach`, whatever the profile, after the xpu-smi
+  views (on Windows as well, where it is the last row; on Linux `devices/probe.txt` and
+  `system/gpu-states.txt` follow it).
 - `xpu-smi/<dev>/samples.csv` is absent with `--minimal` or `--samples 0`.
 - With `--since` the previous-boot row is replaced: `kernel/kmsg.txt` covers the window across
   reboots, with a `-- next boot --` line where one begins.
@@ -852,9 +853,10 @@ Notes on the Linux table:
   thread in state `D` with a wait channel such as `dma_fence_default_wait` is waiting on the GPU.
   The process's memory map lock can be held by a thread stuck in the driver, so `/proc/<pid>/maps`
   and `environ` are read last, through a guard group of the process's own.
-- `devices/probe.txt` exists only with `--probe`, whatever the profile, and runs last of the host
-  sources, after everything that only reads. It names each Level Zero device (name, PCI device id,
-  `maxMemAllocSize`), the result and time of every call (`zeContextCreate`, `zeMemAllocDevice`,
+- `devices/probe.txt` exists only with `--probe`, whatever the profile, and runs after every source
+  that only reads, the xpu-smi views and the attachments included; the archive is flushed to disk
+  before it runs. It names each Level Zero device (name, PCI device id, `maxMemAllocSize`), the
+  result and time of every call (`zeContextCreate`, `zeMemAllocDevice`,
   `zeCommandListCreateImmediate` on queue group 0, `zeCommandListAppendMemoryFill`,
   `zeCommandListHostSynchronize` with a 5 s timeout, `zeDeviceGetStatus`), then the copy engine
   found (`copy engine: queue group <n>`, or `none` when no group copies without computing) and the
@@ -1411,7 +1413,13 @@ A GPU problem often comes with a hung driver, and a hung read must not hang the 
 - There is no signal handler, except the Ctrl+C handler of `--trace` while it records. SIGTERM,
   SIGINT or SIGHUP end the process at once and leave `<output>.partial` (and a command output
   directory in the temporary directory) behind. An incomplete archive is never renamed into place:
-  delete the `.partial` file and run again.
+  move the `.partial` file away or delete it, and run again. The archive is flushed to disk before
+  the sources that can crash the host (`--probe`, and the tools that open every GPU), so when the
+  host itself goes down during the run, `<output>.partial` holds every entry written up to the last
+  flush; it is empty when the host went down before the first one. It has no central directory at
+  its end, but `bsdtar -xf <output>.partial` extracts those entries (and then reports an error at
+  the end of the file); entries written after the flush may be missing or cut short. A run with the
+  same `--output` refuses to start while the file exists, so move it away first.
 - The report goes to stdout. `--json` replaces it with the JSON result and prints nothing else;
   stderr carries only errors, warnings and, with `--verbose`, progress.
 
@@ -1460,7 +1468,7 @@ all of this off.
 | `wpr -start` fails in `tools/gpu-trace.txt` | Another WPR session is usually recording. Stop it with `wpr -cancel` (or save it with `wpr -stop <file>`) and run again. |
 | `trace-cmd start` fails in `tools/gpu-trace.txt` | Another tracer (perf, another trace-cmd) may hold tracefs. Stop it, or run `trace-cmd reset`, and run again. |
 | `the collection did not finish in time` (exit 124) | The backstop fired. Re-run with `--minimal`, a larger `--timeout`, or `--timeout 0`. |
-| a `<output>.partial` file is left | The run was killed by a signal. Delete it and run again. |
+| a `<output>.partial` file is left | The run was killed by a signal or the host crashed. It may hold the entries written before the last flush (`bsdtar -xf <output>.partial`; see [Hang safety](#hang-safety-and-signals)). Move it away or delete it, and run again. |
 | `--since` finds nothing | `no kernel messages in the last <window>` is a result, not an error: the kernel logged nothing in that window. |
 | `identity: partial` in the manifest | The name lookup timed out; a fully qualified host name may remain in the text. Review before sharing. |
 | `xe-bug-report: warn: --xpu-smi <path>: not an existing file` | The `--xpu-smi` path does not exist; the `xpu-smi` sources are skipped. |

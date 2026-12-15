@@ -119,7 +119,7 @@ impl ZipWriter {
             let source = if source.kind() == io::ErrorKind::AlreadyExists {
                 io::Error::new(
                     io::ErrorKind::AlreadyExists,
-                    "left over from an interrupted run; remove it and retry",
+                    "may hold the entries of a run that did not finish; move it away or remove it, then retry",
                 )
             } else {
                 source

@@ -308,7 +308,7 @@ fn create_refuses_an_existing_path() {
     fs::write(dir.path().join("other.zip.partial"), "stale").unwrap();
     let err = ZipWriter::create(&other).unwrap_err();
     assert!(matches!(err, Error::OutputUnwritable { .. }), "{err}");
-    assert!(err.to_string().contains("interrupted run"), "{err}");
+    assert!(err.to_string().contains("a run that did not finish"), "{err}");
     assert_eq!(fs::read(dir.path().join("other.zip.partial")).unwrap(), b"stale");
 
     let err = ZipWriter::create(&dir.path().join("missing_dir").join("x.zip")).unwrap_err();

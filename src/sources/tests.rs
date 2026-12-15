@@ -419,15 +419,12 @@ fn xpu_smi_rows_exist_without_an_xpu_smi_and_map_the_self_invocations() {
         #[cfg(target_os = "linux")]
         assert!(source.available.is_some(), "{p}");
     }
-    // Views are the tail of the table; the platform rows come between the version row and them.
+    // The views follow the platform rows, which come between the version row and them; only the
+    // rows that must run after them (attachments, probe) come later.
     let first_view = sources.iter().position(|s| s.rel_path == "xpu-smi/discovery.json").unwrap();
     assert!(sources[1..first_view].iter().all(|s| !s.rel_path.starts_with("xpu-smi/")));
-    // Only the report of the GPU states follows them.
-    assert!(
-        sources[first_view..]
-            .iter()
-            .all(|s| s.rel_path.starts_with("xpu-smi/") || s.rel_path == GPU_STATES_PATH)
-    );
+    let views = sources[first_view..].iter().take_while(|s| s.rel_path.starts_with("xpu-smi/")).count();
+    assert!(sources[first_view + views..].iter().all(|s| !s.rel_path.starts_with("xpu-smi/")));
 }
 
 #[test]
@@ -894,18 +891,25 @@ fn the_rows_that_go_through_a_gpu_say_so() {
 }
 
 #[test]
-fn the_probe_runs_only_when_asked_last_of_the_host_sources() {
+fn the_probe_runs_only_when_asked_after_every_source_that_only_reads() {
     assert!(!has(&table(&options(Profile::Full, 5)), "devices/probe.txt"));
-    let o = SourceOptions { probe: true, ..options(Profile::Minimal, 0) };
+    let o = SourceOptions {
+        probe: true,
+        attachments: vec![PathBuf::from("/tmp/kernel.spv")],
+        ..options(Profile::Minimal, 0)
+    };
     let sources = sources_with(&o, &ALL_TOOLS);
     let probe = find(&sources, "devices/probe.txt");
     assert_eq!(probe.gate, Gate::DeviceAccess);
     assert!(probe.available.is_some());
+    assert!(probe.checkpoint, "the archive is flushed before the probe");
     assert_eq!(probe.group, "probe");
     assert!(probe.timeout > linux::liveness::CHILD_DEADLINE);
     let order = paths(&sources);
     let at = order.iter().position(|p| p == "devices/probe.txt").unwrap();
-    assert!(order[at + 1..].iter().all(|p| p.starts_with("xpu-smi/") || p == GPU_STATES_PATH), "{order:?}");
+    assert_eq!(order[at + 1..], [GPU_STATES_PATH]);
+    assert!(order[..at].iter().any(|p| p.starts_with("xpu-smi/")));
+    assert!(order[..at].iter().any(|p| p.starts_with("attachments/")));
 }
 
 #[test]
