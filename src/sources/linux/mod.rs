@@ -3,7 +3,8 @@
 //!
 //! One table row is one [`Source`]. Rows follow the order of `tests/golden/linux-sources.txt`:
 //! system, kernel, per-device, PCI, packages and tools. [`crate::sources`] appends the xpu-smi
-//! views after this table, then the attachments, [`probe_source`] and the report of the states.
+//! views after this table, then the attachments, [`probe_source`], the report of the states and
+//! [`kmsg_during_source`].
 
 pub mod activity;
 pub mod coredump;
@@ -1153,6 +1154,37 @@ pub fn probe_source(options: &SourceOptions) -> Option<Source> {
         .group(PROBE_GROUP)
         .checkpoint()
     })
+}
+
+/// The kernel messages logged while the collection ran; the last row of the table.
+#[must_use]
+pub fn kmsg_during_source(options: &SourceOptions) -> Source {
+    let scope = extract::Scope::new(&gpu_and_bridge_addresses(options));
+    kmsg_during_row(options, move |ring, realtime| {
+        kmsg::kernel_log_during("kernel/kmsg-during.txt", ring, realtime, &scope)
+    })
+}
+
+/// The row of [`kmsg_during_source`] with what it runs supplied: the start on the ring's clock and
+/// on the wall clock.
+pub(crate) fn kmsg_during_row(
+    options: &SourceOptions,
+    run: impl Fn(Option<Duration>, Option<Duration>) -> Vec<crate::bundle::source::Produced>
+    + Send
+    + Sync
+    + 'static,
+) -> Source {
+    let (ring, realtime) = (options.started_kmsg, options.started_realtime);
+    builtin(
+        "kernel/kmsg-during.txt",
+        move |_| run(ring, realtime),
+        Profile::Minimal,
+        "Kernel messages logged while the collection ran: how the host reacted to it, not the cause.",
+    )
+    .gate(Gate::KernelLog)
+    // The journal child has its own limit; the guard waits longer, so a hung journalctl is reported
+    // as such and does not open the host group.
+    .timeout(kmsg::source_timeout(None))
 }
 
 /// The Linux table for `options` and the tools installed on the host, in order, before profile

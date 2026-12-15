@@ -451,3 +451,11 @@ fn journal_records_render_with_both_clocks_and_boot_changes() {
     );
     assert_eq!(classify_journal(0, "{\"MESSAGE\":\"No such boot\"}\n"), JournalVerdict::Ok);
 }
+
+#[test]
+fn the_journal_since_the_start_is_cut_by_unix_time() {
+    let argv = journal_since_argv(1_794_320_883);
+    assert_eq!(argv[..5], ["journalctl", "-k", "-b", "0", "--since=@1794320883"]);
+    // The same fields as the whole-boot run, so one renderer reads both.
+    assert_eq!(argv[5..], journal_argv(None, false)[6..]);
+}

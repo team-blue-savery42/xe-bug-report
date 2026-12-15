@@ -249,15 +249,26 @@ pub fn journal_argv(since: Option<Duration>, previous_boot: bool) -> Vec<String>
         argv.extend(["-k", "-b", if previous_boot { "-1" } else { "0" }].map(str::to_owned));
         argv.extend(["-n".to_owned(), JOURNAL_MAX_LINES.to_string()]);
     }
-    argv.extend(
-        ["--no-pager", "-q", "-o", "json", "--output-fields=MESSAGE,_SOURCE_MONOTONIC_TIMESTAMP,_BOOT_ID"]
-            .map(str::to_owned),
-    );
+    argv.extend(JOURNAL_JSON_FLAGS.map(str::to_owned));
+    argv
+}
+
+/// The flags that make `journalctl` print the fields [`render_journal_json`] reads.
+const JOURNAL_JSON_FLAGS: [&str; 5] =
+    ["--no-pager", "-q", "-o", "json", "--output-fields=MESSAGE,_SOURCE_MONOTONIC_TIMESTAMP,_BOOT_ID"];
+
+/// The `journalctl` arguments that print this boot's kernel log from `unix_secs` on, in the format
+/// of [`journal_argv`]. `--since=@<seconds>` is the Unix time form of `systemd.time(7)`.
+#[must_use]
+pub fn journal_since_argv(unix_secs: u64) -> Vec<String> {
+    let mut argv = ["journalctl", "-k", "-b", "0"].map(str::to_owned).to_vec();
+    argv.push(format!("--since=@{unix_secs}"));
+    argv.extend(JOURNAL_JSON_FLAGS.map(str::to_owned));
     argv
 }
 
 /// A journal field holding microseconds as a decimal string.
-fn journal_micros(record: &serde_json::Value, key: &str) -> Option<u64> {
+pub fn journal_micros(record: &serde_json::Value, key: &str) -> Option<u64> {
     record.get(key)?.as_str()?.parse().ok()
 }
 

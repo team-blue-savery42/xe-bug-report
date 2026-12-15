@@ -16,11 +16,12 @@ use crate::sys::unix::monotonic_now;
 use crate::units::Bytes;
 
 use super::debugfs::{collected, needs_text, skipped};
-use super::extract::{Scope, extract_kernel_log};
+use super::extract::{Scope, extract_kernel_log, is_error_line};
 use super::text::{
-    JournalVerdict, classify_journal, describe_window, format_kmsg_record, journal_argv, kmsg_timestamp,
-    render_journal_json,
+    JournalVerdict, classify_journal, describe_window, format_kmsg_record, journal_argv, journal_micros,
+    journal_since_argv, kmsg_timestamp, render_journal_json,
 };
+use crate::bundle::timeline::parse_kernel_line;
 
 /// The kernel ring buffer device.
 pub const KMSG_PATH: &str = "/dev/kmsg";
@@ -121,6 +122,26 @@ pub fn read_kmsg(path: &Path, not_before: Option<Duration>) -> KmsgRead {
     result
 }
 
+/// The stamp of the newest record in the ring at `path` (`/dev/kmsg`), on the printk clock: zero
+/// for an empty ring, None when it cannot be read.
+///
+/// The printk clock is not `CLOCK_MONOTONIC` (the two drift apart), so a point in the ring is
+/// named by a record of it, not by a reading of another clock.
+#[must_use]
+pub fn newest_stamp(path: &Path) -> Option<Duration> {
+    let read = read_nonblocking_bounded(path, JOURNAL_MAX_OUTPUT, Keep::Head);
+    if read.outcome != ReadOutcome::Read {
+        return None;
+    }
+    let newest = read
+        .data
+        .split(|&b| b == b'\n')
+        .filter(|line| line.first().is_some_and(|&b| b != b' '))
+        .filter_map(kmsg_timestamp)
+        .next_back();
+    Some(newest.unwrap_or_default())
+}
+
 /// The content of a kernel log whose time window holds no messages.
 pub fn empty_window_note(since: Duration) -> String {
     format!("no kernel messages in the last {}\n", describe_window(since))
@@ -155,6 +176,103 @@ pub fn kernel_log(
         read_kmsg(Path::new(KMSG_PATH), not_before)
     });
     out.extend(extract_artifact(&out, rel_path, scope));
+    out
+}
+
+/// The kernel messages logged since the collection started (`kernel/kmsg-during.txt`).
+///
+/// Read from `/dev/kmsg`, the records after the newest one it held at the start, else from the
+/// journal of this boot, the records from the start time on. `scope` is what counts as a GPU error
+/// line for the count on the first line. Skipped when the start is not known (a listing) or no
+/// kernel log can be read.
+#[must_use]
+pub fn kernel_log_during(
+    rel_path: &str,
+    started_kmsg: Option<Duration>,
+    started_realtime: Option<Duration>,
+    scope: &Scope,
+) -> Vec<Produced> {
+    kernel_log_during_with(
+        rel_path,
+        started_realtime.map(|realtime| (started_kmsg, realtime)),
+        scope,
+        &|not_before| read_kmsg(Path::new(KMSG_PATH), not_before),
+        &|argv| run_child(argv, JOURNAL_TIMEOUT, JOURNAL_MAX_JSON),
+    )
+}
+
+/// [`kernel_log_during`] with the `/dev/kmsg` reader and the `journalctl` runner supplied;
+/// `started` is the ring stamp (None when the ring was unreadable then: the journal is used) and
+/// the wall-clock start.
+pub fn kernel_log_during_with(
+    rel_path: &str,
+    started: Option<(Option<Duration>, Duration)>,
+    scope: &Scope,
+    kmsg: &dyn Fn(Option<Duration>) -> KmsgRead,
+    journal: &dyn Fn(&[String]) -> ChildResult,
+) -> Vec<Produced> {
+    let Some((ring_start, realtime)) = started else {
+        return vec![skipped(rel_path, "the start of the collection was not recorded")];
+    };
+    // The ring read has no cut flag: the kernel's maximum log buffer is well below its size cap.
+    // The start stamp belongs to a record that was already there, so only later ones are kept.
+    let ring = ring_start.map(|start| kmsg(Some(start + Duration::from_micros(1))));
+    let mut cut = false;
+    let (log, via) = if let Some(ring) = ring.filter(|ring| ring.status == KmsgStatus::Read) {
+        (ring.text, KMSG_PATH.to_owned())
+    } else {
+        let argv = journal_since_argv(realtime.as_secs());
+        let result = journal(&argv);
+        let ChildOutcome::Exited(code) = result.outcome else {
+            return vec![skipped(rel_path, journal_skip_reason(&result.outcome, JOURNAL_TIMEOUT))];
+        };
+        cut = result.truncated;
+        let log = match classify_journal(code, &String::from_utf8_lossy(&result.output)) {
+            JournalVerdict::Ok => {
+                String::from_utf8_lossy(&render_journal_json(&since_realtime(&result.output, realtime)))
+                    .into_owned()
+            }
+            JournalVerdict::NoEntries => String::new(),
+            JournalVerdict::NoPersistentJournal | JournalVerdict::Unusable => {
+                return vec![skipped(rel_path, needs_text(Gate::KernelLog))];
+            }
+        };
+        (log, argv.join(" "))
+    };
+    let errors =
+        log.lines().filter(|line| parse_kernel_line(line).is_some() && is_error_line(line, scope)).count();
+    let text = format!(
+        "result: {errors} GPU error lines while collecting\n\
+         # kernel messages logged since the collection started: how the host reacted to it, not what \
+         caused a problem it found\n{log}"
+    );
+    let mut out = collected(rel_path, text, via);
+    if cut {
+        out.status = Status::Truncated;
+        out.reason = format!(
+            "larger than the size cap: first {} MiB of journal output only",
+            JOURNAL_MAX_JSON.get() / (1024 * 1024)
+        );
+    }
+    vec![out]
+}
+
+/// The records of `output` (`journalctl -o json`) logged at or after `not_before` on the wall
+/// clock; the journal's own notes and records without a wall-clock time are dropped.
+///
+/// The wall clock is the one the journal and the start share: the printk stamp of a record is on
+/// a clock that drifts from `CLOCK_MONOTONIC`.
+fn since_realtime(output: &[u8], not_before: Duration) -> Vec<u8> {
+    let mut out = Vec::new();
+    for line in String::from_utf8_lossy(output).lines() {
+        let Ok(record) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        if journal_micros(&record, "__REALTIME_TIMESTAMP")
+            .is_some_and(|us| u128::from(us) >= not_before.as_micros())
+        {
+            out.extend_from_slice(line.as_bytes());
+            out.push(b'\n');
+        }
+    }
     out
 }
 
@@ -247,7 +365,8 @@ pub fn kernel_log_with(
         return vec![skipped(rel_path, if reason.is_empty() { needs_text(Gate::KernelLog) } else { reason })];
     }
 
-    // The kernel stamps records with a clock that does not advance while suspended (CLOCK_MONOTONIC).
+    // The kernel stamps records with the printk clock, which does not advance while suspended and
+    // can drift from CLOCK_MONOTONIC, so the window start is approximate.
     let not_before = match since {
         Some(since) if !monotonic.is_zero() => Some(monotonic.saturating_sub(since)),
         _ => None,

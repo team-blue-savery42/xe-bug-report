@@ -3,7 +3,8 @@
 //!
 //! [`sources`] is the one table the collector, the manifest and `--list` share: the xpu-smi
 //! version row, the platform table, the xpu-smi views, the `--attach` attachments and, on Linux,
-//! the `--probe` row and the report of the GPU states, filtered by profile and in that order.
+//! the `--probe` row, the report of the GPU states and the kernel messages of the run, filtered by
+//! profile and in that order.
 
 pub mod attach;
 pub mod debug_keys;
@@ -444,7 +445,8 @@ fn platform_table(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
 }
 
 /// [`sources`] for given host tools: version row, platform table, xpu-smi views, attachments, on
-/// Linux the probe and the GPU state report, filtered by profile, in table order.
+/// Linux the probe, the GPU state report and the kernel messages of the run, filtered by profile, in
+/// table order.
 pub fn sources_with(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
     let mut all = vec![xpu_smi_version_source()];
     all.extend(platform_table(options, tools));
@@ -458,6 +460,7 @@ pub fn sources_with(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
         // Then the report of the states, so that it shows them as they are when everything else
         // has run.
         all.push(linux::gate::states_source(options));
+        all.push(linux::kmsg_during_source(options));
     }
     all.retain(|source| source.profile <= options.profile);
     all

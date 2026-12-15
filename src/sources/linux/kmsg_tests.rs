@@ -323,3 +323,183 @@ fn no_extract_without_a_log_to_derive_it_from() {
     }
     assert!(extract_artifact(&[], "kernel/kmsg.txt", &Scope::default()).is_none());
 }
+
+/// The ring was at 1000.000000 and the wall clock at 14:28:03.5 when the run started.
+const STARTED: Option<(Option<Duration>, Duration)> =
+    Some((Some(Duration::from_secs(1000)), Duration::from_micros(1_794_320_883_500_000)));
+const ERROR_LINE: &str = "[ 1001.250000] xe 0000:03:00.0: [drm] *ERROR* GT0: reset failed";
+
+fn during(
+    started: Option<(Option<Duration>, Duration)>,
+    kmsg: &dyn Fn(Option<Duration>) -> KmsgRead,
+    journal: &dyn Fn(&[String]) -> ChildResult,
+) -> Produced {
+    let mut out = kernel_log_during_with("kernel/kmsg-during.txt", started, &Scope::default(), kmsg, journal);
+    assert_eq!(out.len(), 1);
+    out.remove(0)
+}
+
+fn no_journal(_: &[String]) -> ChildResult {
+    panic!("the journal is only for a denied ring");
+}
+
+#[test]
+fn the_run_counts_the_gpu_error_lines_it_provoked() {
+    let log = format!("{ERROR_LINE}\n[ 1002.000000] usb 1-1: new device\n[ 1003.000000] audit: type=1400\n");
+    let out = during(STARTED, &ring(KmsgStatus::Read, &log), &no_journal);
+    assert_eq!(out.status, Status::Collected);
+    assert_eq!(out.via, KMSG_PATH);
+    let text = String::from_utf8_lossy(&out.data).into_owned();
+    assert!(text.starts_with("result: 1 GPU error lines while collecting\n# "), "{text}");
+    assert!(text.ends_with(&log), "{text}");
+}
+
+#[test]
+fn the_ring_is_read_from_the_start_on() {
+    let seen = Mutex::new(None);
+    let kmsg = |not_before: Option<Duration>| {
+        *seen.lock().unwrap() = Some(not_before);
+        KmsgRead { status: KmsgStatus::Read, text: String::new() }
+    };
+    let out = during(STARTED, &kmsg, &no_journal);
+    // Strictly after the newest record the ring held: the record stamped at the start is not new.
+    assert_eq!(*seen.lock().unwrap(), Some(Some(Duration::from_micros(1_000_000_001))));
+    let text = String::from_utf8_lossy(&out.data).into_owned();
+    assert_eq!(text.lines().next(), Some("result: 0 GPU error lines while collecting"));
+}
+
+#[test]
+fn a_denied_ring_falls_back_to_the_journal_of_the_run() {
+    let asked = Mutex::new(Vec::new());
+    let records = "{\"__REALTIME_TIMESTAMP\":\"1794320883499999\",\"_BOOT_ID\":\"b1\",\
+\"_SOURCE_MONOTONIC_TIMESTAMP\":\"999000000\",\"MESSAGE\":\"before the start\"}\n\
+{\"__REALTIME_TIMESTAMP\":\"1794320884250017\",\"_BOOT_ID\":\"b1\",\
+\"_SOURCE_MONOTONIC_TIMESTAMP\":\"1001250000\",\"MESSAGE\":\"xe 0000:03:00.0: [drm] *ERROR* GT0: reset failed\"}\n";
+    let run = |argv: &[String]| {
+        *asked.lock().unwrap() = argv.to_vec();
+        journal(ChildOutcome::Exited(0), records)
+    };
+    let out = during(STARTED, &ring(KmsgStatus::Denied, ""), &run);
+    // The query is the whole second; the records are cut at the microsecond.
+    assert_eq!(asked.lock().unwrap()[4], "--since=@1794320883");
+    assert!(out.via.starts_with("journalctl -k -b 0 --since=@1794320883"), "{}", out.via);
+    let text = String::from_utf8_lossy(&out.data).into_owned();
+    assert!(text.starts_with("result: 1 GPU error lines while collecting\n"), "{text}");
+    assert!(
+        text.ends_with(
+            "[ 1001.250000] 2026-11-10T14:28:04.250Z xe 0000:03:00.0: [drm] *ERROR* GT0: reset failed\n"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("before the start"), "{text}");
+}
+
+#[test]
+fn a_quiet_journal_is_a_result_and_an_unreadable_log_is_skipped() {
+    let quiet = |_: &[String]| journal(ChildOutcome::Exited(0), "-- No entries --\n");
+    let out = during(STARTED, &ring(KmsgStatus::Failed, ""), &quiet);
+    assert_eq!(out.status, Status::Collected);
+    let text = String::from_utf8_lossy(&out.data).into_owned();
+    assert_eq!(text.lines().next(), Some("result: 0 GPU error lines while collecting"));
+
+    let hint = |_: &[String]| {
+        journal(ChildOutcome::Exited(0), "Hint: You are currently not seeing messages from other users.\n")
+    };
+    let out = during(STARTED, &ring(KmsgStatus::Denied, ""), &hint);
+    assert_eq!((out.status, out.reason), (Status::Skipped, needs_text(Gate::KernelLog)));
+
+    let missing = |_: &[String]| journal(ChildOutcome::NotFound, "");
+    let out = during(STARTED, &ring(KmsgStatus::Denied, ""), &missing);
+    assert_eq!((out.status, out.reason.as_str()), (Status::Skipped, "journalctl not installed"));
+}
+
+#[test]
+fn without_a_recorded_start_the_run_log_is_skipped() {
+    let out = during(None, &ring(KmsgStatus::Read, ERROR_LINE), &no_journal);
+    assert_eq!(out.status, Status::Skipped);
+    assert_eq!(out.reason, "the start of the collection was not recorded");
+}
+
+#[test]
+fn a_record_at_the_start_is_kept_and_one_a_microsecond_earlier_is_not() {
+    let start = Duration::from_secs(1000);
+    let mut ring = String::new();
+    append_records(&mut ring, b"6,1,999999999,-;early\n6,2,1000000000,-;at the start\n", Some(start));
+    assert_eq!(ring, "[ 1000.000000] at the start\n");
+    let json = |us: u64, message: &str| {
+        format!(
+            "{{\"__REALTIME_TIMESTAMP\":\"{us}\",\"_SOURCE_MONOTONIC_TIMESTAMP\":\"5\",\"MESSAGE\":\"{message}\"}}\n"
+        )
+    };
+    let output = format!(
+        "-- note --\n{}{}{}{{\"MESSAGE\":\"no wall clock\"}}\n",
+        json(1_999_999, "early"),
+        json(2_000_000, "at the start"),
+        json(2_000_001, "later")
+    );
+    let kept = String::from_utf8(since_realtime(output.as_bytes(), Duration::from_secs(2))).unwrap();
+    assert_eq!(kept, format!("{}{}", json(2_000_000, "at the start"), json(2_000_001, "later")));
+}
+
+#[test]
+fn the_start_is_the_newest_stamp_of_the_ring_not_a_reading_of_another_clock() {
+    let dir = tempfile::tempdir().unwrap();
+    let ring = dir.path().join("kmsg");
+    std::fs::write(&ring, "6,1,500,-;one\n SUBSYSTEM=x\n6,2,177279034000,-;newest\n SUBSYSTEM=y\n").unwrap();
+    assert_eq!(newest_stamp(&ring), Some(Duration::from_micros(177_279_034_000)));
+    std::fs::write(&ring, "").unwrap();
+    assert_eq!(newest_stamp(&ring), Some(Duration::ZERO));
+    assert_eq!(newest_stamp(&dir.path().join("missing")), None);
+}
+
+#[test]
+fn a_ring_that_was_unreadable_at_the_start_is_not_used() {
+    let asked = Mutex::new(false);
+    let kmsg = |_: Option<Duration>| {
+        *asked.lock().unwrap() = true;
+        KmsgRead { status: KmsgStatus::Read, text: ERROR_LINE.to_owned() }
+    };
+    let records = "{\"__REALTIME_TIMESTAMP\":\"1794320884250017\",\"_BOOT_ID\":\"b1\",\
+\"_SOURCE_MONOTONIC_TIMESTAMP\":\"1001250000\",\"MESSAGE\":\"from the journal\"}\n";
+    let run = |_: &[String]| journal(ChildOutcome::Exited(0), records);
+    let started = Some((None, Duration::from_secs(1_794_320_883)));
+    let out = during(started, &kmsg, &run);
+    assert!(!*asked.lock().unwrap());
+    assert!(out.via.starts_with("journalctl"), "{}", out.via);
+    assert!(String::from_utf8_lossy(&out.data).ends_with("from the journal\n"));
+}
+
+#[test]
+fn a_journal_reply_with_a_note_among_the_records_keeps_the_records() {
+    let records = "{\"__REALTIME_TIMESTAMP\":\"1794320884250017\",\"_BOOT_ID\":\"b1\",\
+\"_SOURCE_MONOTONIC_TIMESTAMP\":\"1001250000\",\"MESSAGE\":\"xe 0000:03:00.0: [drm] *ERROR* reset\"}\n";
+    let reply = format!("-- Journal begins at Mon --\n{records}-- note --\n");
+    let run = |_: &[String]| journal(ChildOutcome::Exited(0), &reply);
+    let out = during(STARTED, &ring(KmsgStatus::Denied, ""), &run);
+    let text = String::from_utf8_lossy(&out.data).into_owned();
+    assert_eq!(out.status, Status::Collected);
+    assert!(text.starts_with("result: 1 GPU error lines while collecting\n"), "{text}");
+    assert_eq!(text.lines().count(), 3, "{text}");
+    assert!(!text.contains("Journal begins") && !text.contains("-- note --"), "{text}");
+}
+
+#[test]
+fn a_journal_without_a_persistent_log_or_past_its_time_is_skipped() {
+    let none = |_: &[String]| journal(ChildOutcome::Exited(1), "No journal files were found.\n");
+    let out = during(STARTED, &ring(KmsgStatus::Denied, ""), &none);
+    assert_eq!((out.status, out.reason), (Status::Skipped, needs_text(Gate::KernelLog)));
+    let slow = |_: &[String]| journal(ChildOutcome::TimedOut, "");
+    let out = during(STARTED, &ring(KmsgStatus::Denied, ""), &slow);
+    assert_eq!(out.status, Status::Skipped);
+    assert_eq!(out.reason, "journalctl did not finish within 20 s");
+}
+
+#[test]
+fn a_journal_cut_at_the_size_cap_is_truncated() {
+    let mut cut = journal(ChildOutcome::Exited(0), "-- No entries --\n");
+    cut.truncated = true;
+    let run = |_: &[String]| cut.clone();
+    let out = during(STARTED, &ring(KmsgStatus::Denied, ""), &run);
+    assert_eq!(out.status, Status::Truncated);
+    assert!(out.reason.starts_with("larger than the size cap"), "{}", out.reason);
+}

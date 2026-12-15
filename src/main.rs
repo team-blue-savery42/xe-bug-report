@@ -326,6 +326,8 @@ fn run(args: &Args) -> i32 {
         xpu_smi: resolve_xpu_smi(args.xpu_smi.as_deref()),
         trace,
         gate: GateHandle::default(),
+        started_kmsg: None,
+        started_realtime: None,
     };
 
     if args.list {

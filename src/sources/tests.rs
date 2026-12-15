@@ -420,7 +420,7 @@ fn xpu_smi_rows_exist_without_an_xpu_smi_and_map_the_self_invocations() {
         assert!(source.available.is_some(), "{p}");
     }
     // The views follow the platform rows, which come between the version row and them; only the
-    // rows that must run after them (attachments, probe) come later.
+    // rows that must run after them (attachments, probe, kernel messages) come later.
     let first_view = sources.iter().position(|s| s.rel_path == "xpu-smi/discovery.json").unwrap();
     assert!(sources[1..first_view].iter().all(|s| !s.rel_path.starts_with("xpu-smi/")));
     let views = sources[first_view..].iter().take_while(|s| s.rel_path.starts_with("xpu-smi/")).count();
@@ -907,9 +907,30 @@ fn the_probe_runs_only_when_asked_after_every_source_that_only_reads() {
     assert!(probe.timeout > linux::liveness::CHILD_DEADLINE);
     let order = paths(&sources);
     let at = order.iter().position(|p| p == "devices/probe.txt").unwrap();
-    assert_eq!(order[at + 1..], [GPU_STATES_PATH]);
+    assert_eq!(order[at + 1..], [GPU_STATES_PATH, "kernel/kmsg-during.txt"]);
     assert!(order[..at].iter().any(|p| p.starts_with("xpu-smi/")));
     assert!(order[..at].iter().any(|p| p.starts_with("attachments/")));
+}
+
+#[test]
+fn the_kernel_messages_of_the_run_are_the_last_row() {
+    for probe in [false, true] {
+        let o = SourceOptions {
+            probe,
+            started_kmsg: Some(Duration::from_secs(90)),
+            started_realtime: Some(Duration::from_secs(1_800_000_000)),
+            ..options(Profile::Minimal, 0)
+        };
+        let sources = sources_with(&o, &ALL_TOOLS);
+        let last = sources.last().unwrap();
+        assert_eq!(last.rel_path, "kernel/kmsg-during.txt");
+        assert_eq!(
+            (last.gate, last.profile, last.group.as_str()),
+            (Gate::KernelLog, Profile::Minimal, "host")
+        );
+        assert_eq!(last.timeout, linux::kmsg::source_timeout(None));
+        assert!(last.timeout > linux::kmsg::JOURNAL_TIMEOUT);
+    }
 }
 
 #[test]
@@ -944,11 +965,44 @@ ignoring unknown command-line parameter --prop\n";
 }
 
 #[test]
-fn the_state_report_is_the_last_row() {
+fn the_state_report_and_the_kernel_messages_of_the_run_are_the_last_rows() {
     let o = SourceOptions { attachments: vec![PathBuf::from("/tmp/x.spv")], ..options(Profile::Minimal, 0) };
     let sources = sources_with(&o, &ALL_TOOLS);
-    let last = sources.last().unwrap();
-    assert_eq!(last.rel_path, GPU_STATES_PATH);
-    assert_eq!((last.profile, last.gate, last.touch), (Profile::Minimal, Gate::None, Touch::None));
-    assert!(sources[sources.len() - 2].rel_path.starts_with("attachments/"));
+    let [.., attachment, states, during] = sources.as_slice() else { panic!("too few rows") };
+    assert_eq!(states.rel_path, GPU_STATES_PATH);
+    assert_eq!((states.profile, states.gate, states.touch), (Profile::Minimal, Gate::None, Touch::None));
+    assert!(attachment.rel_path.starts_with("attachments/"));
+    assert_eq!(during.rel_path, "kernel/kmsg-during.txt");
+    assert_eq!(
+        (during.gate, during.profile, during.group.as_str(), during.touch),
+        (Gate::KernelLog, Profile::Minimal, "host", Touch::None)
+    );
+    assert_eq!(during.timeout, linux::kmsg::source_timeout(None));
+    assert!(during.timeout > linux::kmsg::JOURNAL_TIMEOUT);
+}
+
+/// The row hands the start recorded in the options to what it runs: the ring stamp and the wall clock.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_kernel_messages_row_passes_the_recorded_start_through() {
+    struct NoFiles;
+    impl Reader for NoFiles {
+        fn read(&self, _: &Path, _: crate::units::Bytes, _: Keep) -> ReadResult {
+            ReadResult { outcome: ReadOutcome::Missing, ..ReadResult::default() }
+        }
+    }
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let start = (Some(Duration::from_secs(90)), Some(Duration::from_secs(1_800_000_000)));
+    for (kmsg, realtime) in [start, (None, None)] {
+        let o =
+            SourceOptions { started_kmsg: kmsg, started_realtime: realtime, ..options(Profile::Minimal, 0) };
+        let record = std::sync::Arc::clone(&seen);
+        let row = linux::kmsg_during_row(&o, move |m, u| {
+            record.lock().unwrap().push((m, u));
+            Vec::new()
+        });
+        let Spec::Builtin(run) = &row.spec else { panic!("not a builtin") };
+        drop(run(&NoFiles));
+    }
+    assert_eq!(*seen.lock().unwrap(), [start, (None, None)]);
 }

@@ -181,7 +181,8 @@ fn set_sigchld_in_child(cmd: &mut Command, handler: libc::sighandler_t) {
     }
 }
 
-/// `CLOCK_MONOTONIC` now, the clock `/dev/kmsg` timestamps use.
+/// `CLOCK_MONOTONIC` now. `/dev/kmsg` stamps use the printk clock, which starts at the same point
+/// but can drift from it by seconds over days.
 pub fn monotonic_now() -> Duration {
     clock_now(libc::CLOCK_MONOTONIC)
 }
