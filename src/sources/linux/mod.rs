@@ -9,6 +9,7 @@
 pub mod activity;
 pub mod coredump;
 pub mod debugfs;
+pub mod devcd_index;
 pub mod display;
 pub mod drm_clients;
 pub mod drm_ras;
@@ -43,6 +44,7 @@ pub mod wsl;
 mod testkit;
 
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use crate::bundle::source::{Gate, Profile, Reader, Source, SourceOptions, Touch};
@@ -670,20 +672,35 @@ fn device_sources(options: &SourceOptions) -> Vec<Source> {
             .group(&device_group(device)),
         );
     }
+    // One read of the kernel log serves every device. Keep::Head keeps the oldest bytes of a ring
+    // larger than the cap; the read is non-blocking.
+    let shared_log: Arc<OnceLock<Arc<kmsg::KmsgRead>>> = Arc::default();
     // Saved buffers, not the hardware: a group of its own, so that I/O errors from the device do
     // not skip them.
     for device in &options.devices {
         let dir_rel = format!("dumps/{}/", device.bdf.dir_name());
         let (dir, bdf, os_path) = (dir_rel.clone(), device.bdf, device.os_path.clone());
+        let log = Arc::clone(&shared_log);
         out.push(
             builtin(
                 &dir_rel,
                 move |reader| {
+                    let index =
+                        debugfs::IndexInputs {
+                            xe_bound: debugfs::bound_to_xe(Path::new(&os_path)),
+                            kmsg: &|| {
+                                Arc::clone(log.get_or_init(|| {
+                                    Arc::new(kmsg::read_kmsg(Path::new(kmsg::KMSG_PATH), None))
+                                }))
+                            },
+                            clocks: &crate::sys::unix::clocks_now,
+                        };
                     let mut dumps = debugfs::devcoredump_builtin(
                         reader,
                         Path::new(debugfs::DEVCOREDUMP_CLASS_DIR),
                         &dir,
                         &bdf,
+                        &index,
                     );
                     dumps.extend(debugfs::i915_error_state(reader, Path::new(&os_path), &dir));
                     dumps

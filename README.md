@@ -663,6 +663,18 @@ Notes on the Linux table:
   `i915-error-state.txt`: the GPU error state i915 saves at the first hang (`drm/card*/error`), its
   counterpart of a devcoredump. Reading it does not clear it; when the driver holds no error state
   the file is not written. Both are readable by root only.
+- `dumps/<dev>/devcoredump-index.txt` lists the coredumps the kernel holds for an `xe` device (entry
+  name, size, creation time and age) and counts those the kernel log says were created this boot
+  and are not present. A created line is logged before the dump is registered, and the kernel drops
+  a dump when devcoredump is disabled or the device already has one, so it is not always an
+  expired dump. The kernel keeps one coredump per device and deletes it after a fixed time or when
+  it is released, so collect soon after a hang. As of Linux 7.4 the generic timeout is 5 minutes
+  (`DEVCD_TIMEOUT`) and `xe` asks for 1 hour. The creation time is the `Snapshot time` of the dump
+  header, else the stamp of the "Xe device coredump has been created" line, converted with the
+  clocks of the run; that stamp does not count time suspended, so after a suspend it can be later
+  than the real time (the index says so). With the kernel log unreadable the index lists the
+  present dumps and says it cannot count the others. i915 logs no such line, so only its error
+  state is collected.
 - `dumps/<dev>/pmt-crashlog*` are read through the platform telemetry driver (`intel_vsec`), not
   the GPU driver, so they have a guard group of their own: a crash log read that does not return
   skips only the crash logs, not the device's other rows. On an Arc Pro B70 with a 7.2.8 test

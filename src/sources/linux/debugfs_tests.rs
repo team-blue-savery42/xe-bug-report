@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::procio::PrivateTempDir;
+use std::sync::Arc;
+use std::time::Duration;
 
 /// Reads real files with std, for tests on temporary directories.
 struct FsReader;
@@ -215,12 +217,173 @@ fn coredumps_are_taken_for_the_failing_device_only() {
     }
     fs::create_dir_all(class.join("other")).unwrap();
     let bdf = PciAddress { domain: 0, bus: 3, device: 0, function: 0 };
-    let out = devcoredump_builtin(&FsReader, &class, "dumps/0000-03-00.0/", &bdf);
-    assert_eq!(out.len(), 2);
+    let out = run(&class, "dumps/0000-03-00.0/", &bdf, true, denied_kmsg());
+    assert_eq!(out.len(), 3);
     assert_eq!(out[0].rel_path, "dumps/0000-03-00.0/devcoredump-0.txt");
     assert_eq!(out[0].data, b"dump of devcd1");
     assert_eq!(out[1].rel_path, "dumps/0000-03-00.0/devcoredump-1.txt");
-    assert!(devcoredump_builtin(&FsReader, &root.join("absent"), "d/", &bdf).is_empty());
+    assert_eq!(out[2].rel_path, "dumps/0000-03-00.0/devcoredump-index.txt");
+    let absent = root.join("absent");
+    assert!(run(&absent, "d/", &bdf, true, denied_kmsg()).is_empty());
+}
+
+fn denied_kmsg() -> KmsgRead {
+    KmsgRead { status: KmsgStatus::Denied, text: String::new() }
+}
+
+fn run(class: &Path, rel: &str, bdf: &PciAddress, xe_bound: bool, log: KmsgRead) -> Vec<Produced> {
+    let log = Arc::new(log);
+    let index = IndexInputs { xe_bound, kmsg: &|| Arc::clone(&log), clocks: &clocks };
+    devcoredump_builtin(&FsReader, class, rel, bdf, &index)
+}
+
+fn clocks() -> Clocks {
+    let secs = Duration::from_secs;
+    Clocks { realtime: secs(10_000), monotonic: secs(1000), boottime: secs(1000), utc_offset_secs: 0 }
+}
+
+/// A class directory with a dump `devcd<N>` for each `(N, device)`, every one holding `data`.
+fn class_with(root: &Path, dumps: &[(u32, &str)], data: &str) -> PathBuf {
+    let class = root.join("class");
+    for (number, device) in dumps {
+        let dev = root.join("devices").join(device);
+        fs::create_dir_all(&dev).unwrap();
+        let entry = class.join(format!("devcd{number}"));
+        fs::create_dir_all(&entry).unwrap();
+        fs::write(entry.join("data"), data).unwrap();
+        std::os::unix::fs::symlink(&dev, entry.join("failing_device")).unwrap();
+    }
+    class
+}
+
+fn index_of(out: &[Produced]) -> String {
+    let index = out.iter().find(|p| p.rel_path.ends_with("devcoredump-index.txt")).unwrap();
+    assert_eq!(index.status, Status::Collected);
+    String::from_utf8_lossy(&index.data).into_owned()
+}
+
+fn read_log(text: &str) -> KmsgRead {
+    KmsgRead { status: KmsgStatus::Read, text: text.to_owned() }
+}
+
+const CREATED_LOG: &str = "\
+[  100.000000] xe 0000:03:00.0: [drm] Xe device coredump has been created
+[  900.000000] xe 0000:03:00.0: [drm] Xe device coredump has been created
+[  901.000000] xe 0000:84:00.0: [drm] Xe device coredump has been created
+";
+
+const BDF: PciAddress = PciAddress { domain: 0, bus: 3, device: 0, function: 0 };
+
+#[test]
+fn the_index_pairs_the_present_dump_with_the_newest_created_line() {
+    let dir = PrivateTempDir::create("xe-bug-report-test-").unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    // devcd10 sorts before devcd9 as text; the order is the number's.
+    let class = class_with(&root, &[(10, "0000:03:00.0"), (9, "0000:84:00.0")], "dump");
+    let out = run(&class, "dumps/x/", &BDF, true, read_log(CREATED_LOG));
+    assert_eq!(out.len(), 2);
+    assert_eq!(
+        index_of(&out),
+        "result: 1 device coredumps present, 1 created this boot and no longer present\n\
+         devcd10: 4 B, created 1970-01-01T02:45:00Z (1 min ago) per the kernel log\n\
+         created 1970-01-01T02:31:40Z (15 min ago), not present (expired, released, or not kept)\n"
+    );
+}
+
+#[test]
+fn the_index_uses_the_dump_header_and_notes_a_dump_without_a_line() {
+    let dir = PrivateTempDir::create("xe-bug-report-test-").unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let header = "**** Xe Device Coredump ****\nSnapshot time: 9700.000000000\n";
+    let class = class_with(&root, &[(1, "0000:03:00.0")], header);
+    let out = run(&class, "dumps/x/", &BDF, true, read_log(""));
+    assert!(index_of(&out).contains("created 1970-01-01T02:41:40Z (5 min ago) per the dump header"));
+    let class = class_with(&root, &[(2, "0000:03:00.0")], "dump");
+    fs::remove_dir_all(class.join("devcd1")).unwrap();
+    let out = run(&class, "dumps/x/", &BDF, true, read_log(""));
+    assert!(index_of(&out).contains("devcd2: 4 B, no matching kernel log line"));
+}
+
+#[test]
+fn created_lines_alone_make_an_index_and_nothing_at_all_makes_none() {
+    let dir = PrivateTempDir::create("xe-bug-report-test-").unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let class = class_with(&root, &[(1, "0000:84:00.0")], "dump");
+    let out = run(&class, "dumps/x/", &BDF, true, read_log(CREATED_LOG));
+    assert_eq!(out.len(), 1, "no dump of this device, so only the index");
+    assert!(index_of(&out).starts_with("result: 0 device coredumps present, 2 created this boot"));
+    assert!(run(&class, "dumps/x/", &BDF, true, read_log("")).is_empty());
+    assert!(run(&class, "dumps/x/", &BDF, true, denied_kmsg()).is_empty());
+}
+
+#[test]
+fn two_dumps_of_one_device_are_numbered_and_paired_in_creation_order() {
+    let dir = PrivateTempDir::create("xe-bug-report-test-").unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let class = class_with(&root, &[(10, "0000:03:00.0"), (9, "0000:03:00.0")], "dump");
+    let out = run(&class, "dumps/x/", &BDF, true, read_log(CREATED_LOG));
+    assert_eq!(out[0].rel_path, "dumps/x/devcoredump-0.txt");
+    assert_eq!(out[2].rel_path, "dumps/x/devcoredump-index.txt");
+    assert_eq!(
+        index_of(&out),
+        "result: 2 device coredumps present, 0 created this boot and no longer present\n\
+         devcd9: 4 B, created 1970-01-01T02:31:40Z (15 min ago) per the kernel log\n\
+         devcd10: 4 B, created 1970-01-01T02:45:00Z (1 min ago) per the kernel log\n"
+    );
+}
+
+#[test]
+fn the_log_is_read_only_for_xe_or_a_dump_and_the_clocks_after_it() {
+    let dir = PrivateTempDir::create("xe-bug-report-test-").unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let class = class_with(&root, &[(1, "0000:84:00.0")], "dump");
+    let order = std::cell::RefCell::new(Vec::new());
+    let kmsg = || {
+        order.borrow_mut().push("kmsg");
+        Arc::new(read_log(CREATED_LOG))
+    };
+    let clock = || {
+        order.borrow_mut().push("clocks");
+        clocks()
+    };
+    let index = IndexInputs { xe_bound: false, kmsg: &kmsg, clocks: &clock };
+    assert!(devcoredump_builtin(&FsReader, &class, "dumps/x/", &BDF, &index).is_empty());
+    assert!(order.borrow().is_empty(), "not on xe and no dump of its own: no log read");
+    let index = IndexInputs { xe_bound: true, ..index };
+    devcoredump_builtin(&FsReader, &class, "dumps/x/", &BDF, &index);
+    assert_eq!(*order.borrow(), ["kmsg", "clocks"]);
+}
+
+#[test]
+fn a_disabled_class_is_read_from_the_class_directory() {
+    let dir = PrivateTempDir::create("xe-bug-report-test-").unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let class = class_with(&root, &[(1, "0000:84:00.0")], "dump");
+    fs::write(class.join("disabled"), "1\n").unwrap();
+    let out = run(&class, "dumps/x/", &BDF, true, read_log(CREATED_LOG));
+    assert!(index_of(&out).contains("note: devcoredump is disabled"));
+}
+
+#[test]
+fn a_device_is_on_xe_when_its_driver_link_says_so() {
+    let dir = PrivateTempDir::create("xe-bug-report-test-").unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let device = root.join("dev");
+    fs::create_dir_all(root.join("drivers/xe")).unwrap();
+    fs::create_dir_all(&device).unwrap();
+    assert!(!bound_to_xe(&device));
+    std::os::unix::fs::symlink(root.join("drivers/xe"), device.join("driver")).unwrap();
+    assert!(bound_to_xe(&device));
+}
+
+#[test]
+fn a_denied_kernel_log_is_said_in_the_index() {
+    let dir = PrivateTempDir::create("xe-bug-report-test-").unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let class = class_with(&root, &[(1, "0000:03:00.0")], "dump");
+    let out = run(&class, "dumps/x/", &BDF, true, denied_kmsg());
+    assert_eq!(out.len(), 2);
+    assert!(index_of(&out).starts_with("result: 1 device coredumps present, kernel log not readable"));
 }
 
 #[test]

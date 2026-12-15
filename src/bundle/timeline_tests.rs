@@ -182,6 +182,18 @@ fn ring_stamps_before_an_unknown_resume_are_marked_approximate() {
 }
 
 #[test]
+fn the_coredump_index_is_not_a_dump() {
+    let mut timeline = Timeline::new(&[]);
+    timeline.observe(
+        "dumps/0000-03-00.0/devcoredump-index.txt",
+        b"result: 1 device coredumps present, 0 created this boot and no longer present\n\
+Snapshot time: 1794320800.123456789\n",
+    );
+    let (_, result) = timeline.finish(at(T0));
+    assert_eq!(result, "1 events, no GPU error");
+}
+
+#[test]
 fn dumps_and_crashes_carry_their_own_times() {
     let mut timeline = Timeline::new(&[]);
     timeline.observe(
