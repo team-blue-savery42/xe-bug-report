@@ -153,7 +153,7 @@ pub fn is_error_line(line: &str, scope: &Scope) -> bool {
 }
 
 /// A line cut to [`LINE_MAX_CHARS`] characters.
-fn shorten(line: &str) -> String {
+pub(super) fn shorten(line: &str) -> String {
     match line.char_indices().nth(LINE_MAX_CHARS) {
         Some((at, _)) => format!("{} ...", &line[..at]),
         None => line.to_owned(),
