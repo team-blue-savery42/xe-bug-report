@@ -9,8 +9,9 @@ use std::cell::Cell;
 use std::os::unix::fs::symlink;
 
 use super::*;
+use crate::bundle::source::{Profile, SourceOptions, Status};
 use crate::procio::PrivateTempDir;
-use crate::sources::linux::testkit::{FsReader, put};
+use crate::sources::linux::testkit::{FsReader, put, text_of};
 
 const GPU: &str = "0000:03:00.0";
 const OTHER: &str = "0000:84:00.0";
@@ -117,12 +118,21 @@ fn detect_hung(host: &Host, gpus: &[GpuDevice], hung: &[&str]) -> LinuxGate {
         inner: FsReader::default(),
         hung: hung.iter().map(|part| (*part).to_owned()).collect(),
     });
-    LinuxGate::detect_with(gpus, &host.paths(), reader, &no_journal)
+    LinuxGate::detect_with(gpus, None, &host.paths(), reader, &no_journal)
 }
 
 fn detect(host: &Host, gpus: &[GpuDevice], journal: &dyn Fn() -> ChildResult) -> (LinuxGate, Arc<FsReader>) {
+    detect_for(host, gpus, None, journal)
+}
+
+fn detect_for(
+    host: &Host,
+    gpus: &[GpuDevice],
+    targets: Option<Vec<PciAddress>>,
+    journal: &dyn Fn() -> ChildResult,
+) -> (LinuxGate, Arc<FsReader>) {
     let reader = Arc::new(FsReader::default());
-    let gate = LinuxGate::detect_with(gpus, &host.paths(), reader.clone(), journal);
+    let gate = LinuxGate::detect_with(gpus, targets, &host.paths(), reader.clone(), journal);
     (gate, reader)
 }
 
@@ -380,7 +390,7 @@ fn a_power_state_that_does_not_answer_fails_the_gpu_and_leaves_the_config_unread
     host.ring(&[]);
     let reader =
         Arc::new(HangingReader { inner: FsReader::default(), hung: vec!["runtime_status".to_owned()] });
-    let gate = LinuxGate::detect_with(&[device(GPU)], &host.paths(), reader.clone(), &no_journal);
+    let gate = LinuxGate::detect_with(&[device(GPU)], None, &host.paths(), reader.clone(), &no_journal);
     let state = state_of(&gate, GPU);
     assert_eq!(state.state, GpuState::Failed);
     assert_eq!(state.evidence, ["runtime_status did not answer within 5 s"]);
@@ -394,7 +404,8 @@ fn a_hung_gpu_does_not_stop_the_refresh_of_the_others() {
     host.gpu(OTHER, Some("xe"), "active", INTEL_IDS);
     host.ring(&[]);
     let reader = Arc::new(HangingReader { inner: FsReader::default(), hung: Vec::new() });
-    let gate = LinuxGate::detect_with(&[device(GPU), device(OTHER)], &host.paths(), reader, &no_journal);
+    let gate =
+        LinuxGate::detect_with(&[device(GPU), device(OTHER)], None, &host.paths(), reader, &no_journal);
     put(host.dir.path(), &format!("devices/{OTHER}/config"), ALL_ONES);
     gate.refresh();
     assert_eq!(state_of(&gate, GPU).state, GpuState::Ok);
@@ -463,4 +474,111 @@ fn the_journal_is_replayed_oldest_first() {
 #[test]
 fn the_detection_limit_covers_the_journal_and_two_reads() {
     assert!(DETECTION_LIMIT > JOURNAL_TIMEOUT + READ_LIMIT * 2);
+}
+
+/// Three GPUs: one failed and selected, one ok and not selected, one under another driver.
+fn report_gate(host: &Host) -> LinuxGate {
+    host.gpu(GPU, Some("xe"), "suspended", INTEL_IDS);
+    host.gpu(OTHER, Some("xe"), "suspended", INTEL_IDS);
+    host.gpu("0000:85:00.0", Some("vfio-pci"), "suspended", INTEL_IDS);
+    host.ring(&[(1_000_000, GT_FAILS)]);
+    host.panic_on_warn("1\n");
+    let gpus = [device(GPU), device(OTHER), device("0000:85:00.0")];
+    detect_for(host, &gpus, Some(vec![PciAddress::parse(GPU).unwrap()]), &no_journal).0
+}
+
+#[test]
+fn the_report_counts_the_states_and_names_the_ones_that_are_not_ok() {
+    let host = Host::new();
+    let report = report_gate(&host).report().unwrap();
+    assert_eq!(
+        report.lines().next().unwrap(),
+        "result: 3 GPUs: 1 ok, 0 wedged, 1 failed, 0 without driver, 1 other driver; not ok: 0000:03:00.0 failed"
+    );
+}
+
+#[test]
+fn the_report_has_a_block_per_gpu_and_the_sysctl() {
+    let host = Host::new();
+    let report = report_gate(&host).report().unwrap();
+    let block = report.split("\nGPU ").find(|block| block.starts_with(GPU)).unwrap();
+    assert!(block.contains("  driver: xe\n  state: failed\n  selected by --device: yes\n"), "{block}");
+    assert!(
+        block.contains(
+            "  evidence: [    1.000000] xe 0000:03:00.0: [drm] *ERROR* Tile0: GT0: Force wake domain"
+        ),
+        "{block}"
+    );
+    assert!(report.contains("GPU 0000:84:00.0\n  driver: xe\n  state: ok\n  selected by --device: no\n"));
+    assert!(report.contains("GPU 0000:85:00.0\n  driver: vfio-pci\n  state: bound to another driver\n"));
+    assert!(report.ends_with("\npanic_on_warn: 1\n"));
+}
+
+#[test]
+fn the_report_without_a_device_selection_says_nothing_of_it() {
+    let host = Host::new();
+    host.gpu(GPU, None, "suspended", INTEL_IDS);
+    host.ring(&[]);
+    host.panic_on_warn("0\n");
+    let (gate, _) = detect(&host, &[device(GPU)], &no_journal);
+    let report = gate.report().unwrap();
+    assert!(report.starts_with("result: 1 GPU: 1 ok, 0 wedged, 0 failed, 0 without driver\n"), "{report}");
+    assert!(
+        report.contains("GPU 0000:03:00.0\n  driver: none\n  state: ok\n\npanic_on_warn: 0\n"),
+        "{report}"
+    );
+    assert!(!report.contains("--device"), "{report}");
+}
+
+#[test]
+fn the_report_says_when_panic_on_warn_is_unknown() {
+    let host = Host::new();
+    host.gpu(GPU, None, "suspended", INTEL_IDS);
+    host.ring(&[]);
+    let (gate, _) = detect(&host, &[device(GPU)], &no_journal);
+    assert!(gate.report().unwrap().ends_with("\npanic_on_warn: unknown, treated as 1\n"));
+}
+
+#[test]
+fn the_report_is_taken_from_the_state_at_the_end() {
+    let host = Host::new();
+    host.gpu(GPU, Some("xe"), "suspended", INTEL_IDS);
+    host.ring(&[(1_000_000, "boot")]);
+    let (gate, _) = detect(&host, &[device(GPU)], &no_journal);
+    host.ring(&[(1_000_000, "boot"), (9_000_000, WEDGED)]);
+    let report = gate.report().unwrap();
+    assert!(report.starts_with(
+        "result: 1 GPU: 0 ok, 1 wedged, 0 failed, 0 without driver; not ok: 0000:03:00.0 wedged"
+    ));
+}
+
+#[test]
+fn the_states_row_reports_skips_or_says_why_not() {
+    let host = Host::new();
+    let gate: Arc<dyn DeviceGate> = Arc::new(report_gate(&host));
+    let options = SourceOptions::default();
+    let source = states_source(&options);
+    assert_eq!(
+        (source.rel_path.as_str(), source.profile, source.touch),
+        (STATES_PATH, Profile::Minimal, Touch::None)
+    );
+    assert_eq!(source.gate, crate::bundle::source::Gate::None);
+
+    let unset = states_output(&options.gate);
+    assert_eq!(
+        (unset[0].status, unset[0].reason.as_str()),
+        (Status::Skipped, "not tracked: the GPU states were not read")
+    );
+
+    options.gate.set(GateState::Active(gate));
+    let tracked = states_output(&options.gate);
+    assert_eq!(tracked[0].status, Status::Collected);
+    assert!(text_of(&tracked[0].data).starts_with("result: 3 GPUs:"));
+
+    let off = SourceOptions::default();
+    off.gate.set(GateState::Off("not tracked: --ignore-gpu-state was given".to_owned()));
+    let skipped = states_output(&off.gate);
+    assert_eq!(skipped[0].status, Status::Skipped);
+    assert_eq!(skipped[0].reason, "not tracked: --ignore-gpu-state was given");
+    assert!(skipped[0].data.is_empty());
 }

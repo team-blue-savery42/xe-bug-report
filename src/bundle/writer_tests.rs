@@ -458,6 +458,8 @@ fn a_detection_that_hangs_blocks_every_source_that_goes_through_a_gpu() {
     if let Some(results) = entry_text(&output, "results.txt") {
         assert!(results.contains("GPU state: detection timed out"), "{results}");
     }
+    let state = request.options.gate.get().unwrap();
+    assert!(matches!(state, GateState::Off(why) if why.contains("detection timed out")), "{state:?}");
 }
 
 #[test]

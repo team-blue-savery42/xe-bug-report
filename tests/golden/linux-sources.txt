@@ -109,3 +109,4 @@ default  device_access  xpu-smi/raslog/                              Hardware RA
 default  root           xpu-smi/0000-03-00.0/crashlog/               Firmware crash log records.
 default  device_access  xpu-smi/0000-03-00.0/samples.csv             Metric samples taken one second apart.
 minimal  -              attachments/1-kernel.spv/                    A file or directory given with --attach; text is redacted, binary files are not.
+minimal  -              system/gpu-states.txt                        The state of each GPU as the kernel log and PCI config space show it, at the end of the run.

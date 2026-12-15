@@ -3,6 +3,7 @@
 //! one table.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use crate::pci::PciAddress;
@@ -103,6 +104,37 @@ pub trait DeviceGate: Send + Sync + std::fmt::Debug {
     fn refresh(&self);
     /// `None`: the source may run. `Some(reason)`: skip it with this reason.
     fn verdict(&self, touch: Touch) -> Option<String>;
+    /// The text of the GPU state report, from the state as it is now; None when the gate keeps none.
+    fn report(&self) -> Option<String> {
+        None
+    }
+}
+
+/// Whether the GPU states were tracked during a run.
+#[derive(Debug, Clone)]
+pub enum GateState {
+    /// Sources are checked against this gate.
+    Active(Arc<dyn DeviceGate>),
+    /// No gate, and why (one line, for the report row).
+    Off(String),
+}
+
+/// Where the writer leaves the gate for the report row, which is built with the table before the
+/// gate exists. Clones share one slot; the first [`GateHandle::set`] wins.
+#[derive(Debug, Clone, Default)]
+pub struct GateHandle(Arc<OnceLock<GateState>>);
+
+impl GateHandle {
+    /// Records the gate of this run; a second call is ignored.
+    pub fn set(&self, state: GateState) {
+        let _ = self.0.set(state);
+    }
+
+    /// The gate of this run; None before the writer has set it.
+    #[must_use]
+    pub fn get(&self) -> Option<&GateState> {
+        self.0.get()
+    }
 }
 
 /// The gate of a run whose GPU states could not be determined (the detection hung or failed): it
@@ -493,6 +525,8 @@ pub struct SourceOptions {
     pub profile: Profile,
     /// Devices, already filtered by `--device`.
     pub devices: Vec<GpuDevice>,
+    /// `--device` was given: `devices` are the ones it named, not every GPU.
+    pub device_filter: bool,
     /// Processes to describe (`--pid`), already checked to exist.
     pub pids: Vec<u32>,
     /// `--probe`: run the Level Zero liveness probe, which submits work to the GPU.
@@ -507,4 +541,6 @@ pub struct SourceOptions {
     pub xpu_smi: Option<PathBuf>,
     /// `--trace`: the GPU trace recorded before the collection.
     pub trace: Option<TraceRecording>,
+    /// Filled by the writer with the GPU state gate, for the row that reports the states.
+    pub gate: GateHandle,
 }

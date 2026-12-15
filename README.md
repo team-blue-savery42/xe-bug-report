@@ -574,6 +574,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | default | root | `xpu-smi/<dev>/crashlog/` | Firmware crash log records. |
 | default | device_access | `xpu-smi/<dev>/samples.csv` | Metric samples taken one second apart. |
 | minimal | - | `attachments/<n>-<name>/` | A file or directory given with --attach; text is redacted, binary files are not. |
+| minimal | - | `system/gpu-states.txt` | The state of each GPU as the kernel log and PCI config space show it, at the end of the run. |
 
 Notes on the Linux table:
 
@@ -591,7 +592,7 @@ Notes on the Linux table:
   WSL 2 guest (`/dev/dxg` or `/usr/lib/wsl` present).
 - `xpu-smi/<dev>/crashlog/` exists only where `iclg` is installed.
 - `attachments/<n>-<name>/` exists once per `--attach`, whatever the profile, last in the table (on
-  Windows as well).
+  Windows as well; on Linux only `system/gpu-states.txt` follows it).
 - `xpu-smi/<dev>/samples.csv` is absent with `--minimal` or `--samples 0`.
 - With `--since` the previous-boot row is replaced: `kernel/kmsg.txt` covers the window across
   reboots, with a `-- next boot --` line where one begins.
@@ -1440,7 +1441,12 @@ A skipped source is `skipped` in the manifest with the GPU and the log line that
 one failed GPU stops the tools that open every GPU, even when `--device` named another. What does
 not touch the GPU is always read: runtime power state, links, BARs, IOMMU, `lspci`, the kernel log,
 the device coredumps and the i915 error state (saved buffers), `system/igsc.txt`, packages.
-`--ignore-gpu-state` turns all of this off.
+
+`system/gpu-states.txt` is written last: its first line is the count of GPUs per state and the ones
+that are not `ok` (it is repeated in `results.txt` and the report), then one block per GPU with its
+driver, state, the kernel log lines that decided it and, when `--device` was given, whether it selected the GPU, and the
+`panic_on_warn` setting. With `--ignore-gpu-state`, or when the detection timed out or failed, it is `skipped`. `--ignore-gpu-state` turns
+all of this off.
 
 ## Troubleshooting
 
