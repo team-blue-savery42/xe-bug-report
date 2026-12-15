@@ -16,6 +16,7 @@ pub mod extract;
 pub mod gate;
 pub mod gpu_state;
 pub mod gpus;
+pub mod history;
 pub mod identity;
 pub mod igsc;
 pub mod kmsg;
@@ -440,6 +441,18 @@ fn kernel_sources(options: &SourceOptions) -> Vec<Source> {
             .tail(),
         );
     }
+    let devices = options.devices.clone();
+    let (since, profile) = (options.since, options.profile);
+    out.push(
+        builtin(
+            history::HISTORY_PATH,
+            move |_| history::gpu_history(history::HISTORY_PATH, &devices, since, profile),
+            Profile::Default,
+            "Kernel events of each GPU over the last 30 days: page faults, resets, timeouts, wedged, PCI error recovery.",
+        )
+        .gate(Gate::KernelLog)
+        .timeout(kmsg::JOURNAL_WINDOW_TIMEOUT),
+    );
     out.push(
         command(
             "kernel/modinfo-xe.txt",

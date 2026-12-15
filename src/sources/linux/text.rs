@@ -273,7 +273,7 @@ pub fn journal_micros(record: &serde_json::Value, key: &str) -> Option<u64> {
 }
 
 /// A journal `MESSAGE`: a string, or an array of bytes when it is not valid UTF-8.
-fn journal_message(record: &serde_json::Value) -> String {
+pub fn journal_message(record: &serde_json::Value) -> String {
     match record.get("MESSAGE") {
         Some(serde_json::Value::String(text)) => text.clone(),
         Some(serde_json::Value::Array(bytes)) => {
