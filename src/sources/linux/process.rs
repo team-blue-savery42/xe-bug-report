@@ -2,10 +2,10 @@
 //! `--pid`: what a process that uses the GPU has loaded, how its GPU runtime is configured and
 //! where its threads wait.
 //!
-//! Three files per process under `processes/<pid>/`: `status.txt` (command name, state, thread
-//! count and the state and kernel wait channel of each thread), `environment.txt` (the variables of
-//! the allowlist `system/env.txt` uses, nothing else) and `libraries.txt` (the GPU runtime
-//! libraries mapped into it). The command line is never read: it can hold file names, project
+//! Four files per process under `processes/<pid>/`: `status.txt` (command name, state, thread
+//! count and the state and kernel wait channel of each thread), `gpu-fds.txt` (the DRM device
+//! nodes it has open), `environment.txt` (the variables of the allowlist `system/env.txt` uses,
+//! nothing else) and `libraries.txt` (the GPU runtime libraries mapped into it). The command line is never read: it can hold file names, project
 //! names or credentials; the command name (`comm`) is enough to tell the processes apart.
 //!
 //! `/proc/<pid>/environ` and `/proc/<pid>/maps` are readable by the process's own user and root
@@ -19,6 +19,7 @@ use crate::bundle::source::{Gate, Produced, ReadOutcome, ReadResult, Reader, Sta
 use crate::units::Bytes;
 
 use super::debugfs::{collected, needs_text, read_head, skipped};
+use super::gpu_fds;
 use super::runtime::is_runtime_library;
 use super::text::{filter_environment, status_field, trim};
 
@@ -151,6 +152,36 @@ fn status_report(reader: &dyn Reader, proc_dir: &Path, rel_path: &str) -> Produc
     collected(rel_path, text, proc_dir.join("status").to_string_lossy())
 }
 
+/// The artifact of a directory that could not be listed: denied, gone or failed.
+pub fn io_failure(rel_path: &str, e: &std::io::Error) -> Produced {
+    match e.kind() {
+        std::io::ErrorKind::PermissionDenied => skipped(rel_path, denied_reason()),
+        std::io::ErrorKind::NotFound => skipped(rel_path, "the process has exited"),
+        _ => {
+            let mut out = skipped(rel_path, format!("error: {e}"));
+            out.status = Status::Failed;
+            out
+        }
+    }
+}
+
+/// `gpu-fds.txt`: the DRM device nodes the process has open, matched to the host's `/dev/dri`.
+fn gpu_fds_report(
+    root: &Path,
+    proc_dir: &Path,
+    rel_path: &str,
+    rdev_of: impl Fn(&Path) -> std::io::Result<Option<u64>>,
+) -> Produced {
+    let fd_dir = proc_dir.join("fd");
+    match gpu_fds::scan_fds(&fd_dir, &rdev_of) {
+        Ok(scan) => {
+            let host = gpu_fds::host_nodes(&root.join("dev/dri"), &rdev_of);
+            collected(rel_path, gpu_fds::render(&scan, &host), fd_dir.to_string_lossy())
+        }
+        Err(e) => io_failure(rel_path, &e),
+    }
+}
+
 /// `environment.txt`: the allowlisted variables of `/proc/<pid>/environ`.
 fn environment_report(reader: &dyn Reader, proc_dir: &Path, rel_path: &str) -> Produced {
     let path = proc_dir.join("environ");
@@ -198,10 +229,12 @@ fn libraries_report(reader: &dyn Reader, proc_dir: &Path, rel_path: &str) -> Pro
 }
 
 /// The files of `processes/<pid>/` (`dir`, ending in `/`) for the process whose `/proc` directory
-/// is `proc_dir`. The status comes first: it never takes the memory map lock.
-pub fn process_report(reader: &dyn Reader, proc_dir: &Path, dir: &str) -> Vec<Produced> {
+/// is `proc_dir`, on the host whose root directory is `root`. The status comes first: it never
+/// takes the memory map lock.
+pub fn process_report(reader: &dyn Reader, root: &Path, proc_dir: &Path, dir: &str) -> Vec<Produced> {
     vec![
         status_report(reader, proc_dir, &format!("{dir}status.txt")),
+        gpu_fds_report(root, proc_dir, &format!("{dir}gpu-fds.txt"), gpu_fds::char_rdev),
         environment_report(reader, proc_dir, &format!("{dir}environment.txt")),
         libraries_report(reader, proc_dir, &format!("{dir}libraries.txt")),
     ]
