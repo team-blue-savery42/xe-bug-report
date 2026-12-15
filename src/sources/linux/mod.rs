@@ -84,7 +84,8 @@ const CLINFO_LIMITS: &[&str] =
 /// `remove`, `rescan`, `reset`, `driver_override` or `resource*`). The runtime power attributes
 /// are not here: they are read first, by `devices/<dev>/power.txt`, because reading the
 /// attributes below can wake a suspended GPU. The SR-IOV administration files named here are the
-/// plain values; the write-only `.bulk_profile` and `stop` files are not.
+/// plain values; the write-only `.bulk_profile` and `stop` files are not. `device_uid` is not
+/// here either: it is a stable per-card identifier, and the redaction rules do not recognise it.
 const DEVICE_SYSFS_PATTERNS: &str = "vendor device revision class subsystem_vendor subsystem_device \
 current_link_speed current_link_width max_link_speed max_link_width \
 numa_node local_cpulist reset_method enable irq \
@@ -94,7 +95,7 @@ sriov_admin/pf/profile/exec_quantum_ms sriov_admin/pf/profile/preempt_timeout_us
 sriov_admin/pf/profile/sched_priority \
 sriov_admin/vf*/profile/exec_quantum_ms sriov_admin/vf*/profile/preempt_timeout_us \
 sriov_admin/vf*/profile/sched_priority sriov_admin/vf*/profile/vram_quota \
-aer_dev_correctable aer_dev_fatal aer_dev_nonfatal survivability_mode gpu_health \
+aer_dev_correctable aer_dev_fatal aer_dev_nonfatal survivability_mode survivability_info/* gpu_health \
 vram_d3cold_threshold lb_* auto_link_downgrade_* \
 tile*/physical_vram_size_bytes \
 tile*/gt*/ccs_mode tile*/gt*/num_cslices \

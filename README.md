@@ -637,9 +637,10 @@ Notes on the Linux table:
   where the kernel lacks it.
 - `devices/<dev>/sysfs/` covers both driver layouts: the `xe` attributes under `tile*/gt*/`
   (frequencies, throttle reasons, idle residency, engine scheduling settings) and `device/`
-  (`survivability_mode`, late-binding firmware versions), and the `i915` ones under `drm/card*/`
-  (`gt_*_freq_mhz`, `gt/gt*/` with the `rps_*` frequencies, `throttle_reason_*` and RC6 residency,
-  and `engine/*/` with the heartbeat, preemption and timeslice settings).
+  (`survivability_mode` and the `survivability_info/` values, late-binding firmware versions), and
+  the `i915` ones under `drm/card*/` (`gt_*_freq_mhz`, `gt/gt*/` with the `rps_*` frequencies,
+  `throttle_reason_*` and RC6 residency, and `engine/*/` with the heartbeat, preemption and timeslice
+  settings).
 - `dumps/<dev>/` holds the device coredumps (`devcoredump-<n>.txt`, `xe`) and, for an `i915` device,
   `i915-error-state.txt`: the GPU error state i915 saves at the first hang (`drm/card*/error`), its
   counterpart of a devcoredump. Reading it does not clear it; when the driver holds no error state
@@ -670,14 +671,14 @@ Notes on the Linux table:
   are never copied.
 - `devices/<dev>/debugfs/` reads exact file names only: the engine, topology, firmware (`guc_info`,
   `huc_info`, `gsc_info`, `guc_pc`), workaround, power gate, memory manager (`vram_mm`, `ggtt`,
-  `gtt_mm`, `stolen_mm`) and display state (`i915_*_status`, `i915_display_info`, `i915_vbt`) files,
-  looked for in the `gt*/` and `tile*/gt*/` layouts. A name the driver does not have is skipped
-  silently; if none exists the source says so. The GuC log, up to 4 MiB per GT, is
-  `devices/<dev>/guc-log/` in `full`, read the same way: after a hang the xe device coredump and
-  the i915 error state in `dumps/<dev>/` already hold a GuC log snapshot, so the live log is for
-  firmware problems without a hang (power, frequency, SLPC). Anything that can change state when
-  opened, or write into the kernel log (`*force*`, `*reset*`, `*inject*`, `fail_*`, `*dmesg*`, `*lfd*`,
-  `forcewake_all`, `wedged_mode`), is never read, at any level.
+  `gtt_mm`, `stolen_mm`, `vram_bad_pages`) and display state (`i915_*_status`,
+  `i915_display_info`, `i915_vbt`) files, looked for in the `gt*/` and `tile*/gt*/` layouts. A name
+  the driver does not have is skipped silently; if none exists the source says so. The GuC log, up
+  to 4 MiB per GT, is `devices/<dev>/guc-log/` in `full`, read the same way: after a hang the xe
+  device coredump and the i915 error state in `dumps/<dev>/` already hold a GuC log snapshot, so the
+  live log is for firmware problems without a hang (power, frequency, SLPC). Anything that can
+  change state when opened, or write into the kernel log (`*force*`, `*reset*`, `*inject*`,
+  `fail_*`, `*dmesg*`, `*lfd*`, `forcewake_all`, `wedged_mode`), is never read, at any level.
 - `system/state.txt` records the kernel taint value with its flags spelled out (a `W` means a
   warning already fired), the `xe` and `i915` module builds and state, the suspend counters (which
   device failed an S3/S4 transition), `panic_on_warn`, `core_pattern`, whether devcoredump is

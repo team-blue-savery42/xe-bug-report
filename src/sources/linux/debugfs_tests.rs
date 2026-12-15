@@ -61,9 +61,14 @@ fn debugfs_allowlist_never_reaches_the_denylist() {
     assert!(!patterns.iter().any(|p| p.contains("guc_log")));
     assert_eq!(guc_log_patterns(), ["gt*/uc/guc_log", "tile*/gt*/uc/guc_log"]);
     // Each GT file is looked for in both layouts.
-    for name in
-        ["gt*/hw_engines", "tile*/gt*/hw_engines", "gt*/uc/gsc_info", "tile*/gt*/uc/guc_pc", "tile*/vram_mm"]
-    {
+    for name in [
+        "gt*/hw_engines",
+        "tile*/gt*/hw_engines",
+        "gt*/uc/gsc_info",
+        "tile*/gt*/uc/guc_pc",
+        "tile*/vram_mm",
+        "vram_bad_pages",
+    ] {
         assert!(patterns.iter().any(|p| p == name), "{name}");
     }
     // Names the driver does not have are no longer asked for.
