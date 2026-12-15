@@ -594,6 +594,7 @@ fn device_sysfs_patterns_are_verbatim_and_avoid_the_never_list() {
         "tile*/gt*/engines/*/*",
         "hwmon/hwmon*/*",
         "drm/renderD*/dev",
+        "survivability_info/*",
     ] {
         assert!(patterns.iter().any(|p| p == want), "{want}");
     }
@@ -605,6 +606,30 @@ fn device_sysfs_patterns_are_verbatim_and_avoid_the_never_list() {
         assert_ne!(pattern, "*");
         assert!(!pattern.contains(".."), "{pattern}");
     }
+}
+
+#[test]
+fn the_device_sysfs_patterns_collect_the_survivability_info() {
+    let sources = table(&options(Profile::Minimal, 5));
+    let Spec::Tree { patterns, .. } = &find(&sources, "devices/0000-03-00.0/sysfs/").spec else {
+        panic!("sysfs is a tree");
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let info = tmp.path().join("survivability_info");
+    std::fs::create_dir(&info).unwrap();
+    std::fs::write(info.join("fdo_mode"), "disabled\n").unwrap();
+    std::fs::write(info.join("capability_info"), "0x1\n").unwrap();
+    let patterns: Vec<&str> = patterns.iter().map(String::as_str).collect();
+    let tree = Source::tree("t/", tmp.path(), &patterns, Profile::Minimal, "test");
+    let mut files = std::collections::BTreeMap::new();
+    let mut sink = |name: &str, data: &[u8]| {
+        files.insert(name.to_owned(), data.to_vec());
+        Ok(())
+    };
+    crate::bundle::collect::collect(vec![tree].into(), &Default::default(), &mut sink, &mut || Ok(()))
+        .unwrap();
+    assert_eq!(files["t/survivability_info/fdo_mode"], b"disabled\n");
+    assert!(files.contains_key("t/survivability_info/capability_info"));
 }
 
 #[test]

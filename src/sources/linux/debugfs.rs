@@ -136,6 +136,7 @@ const DEVICE_FILES: &[&str] = &[
     "info",
     "sriov_info",
     "pagefault_info",
+    "vram_bad_pages",
     "gtt_mm",
     "stolen_mm",
     "i915_display_info",
