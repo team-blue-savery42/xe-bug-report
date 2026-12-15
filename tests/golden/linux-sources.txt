@@ -28,6 +28,7 @@ minimal  -              system/ldconfig.txt                          Which GPU r
 minimal  -              system/gpu-runtime.txt                       Exact compute runtime versions: ocloc and the files the GPU runtime libraries resolve to.
 minimal  kernel_log     kernel/kmsg.txt                              Kernel log of the current boot, with driver and GPU messages.
 default  kernel_log     kernel/kmsg-prev-boot.txt                    Kernel log of the previous boot, for crashes and hangs.
+default  kernel_log     kernel/gpu-history.txt                       Kernel events of each GPU over the last 30 days: page faults, resets, timeouts, wedged, PCI error recovery.
 minimal  -              kernel/modinfo-xe.txt                        Version and parameters of the xe kernel driver.
 default  -              kernel/modinfo-i915.txt                      Version and parameters of the i915 kernel driver.
 minimal  -              kernel/config.txt                            Kernel build configuration for the GPU driver, debug checks and IOMMU.

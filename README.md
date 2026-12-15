@@ -495,6 +495,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | minimal | - | `system/gpu-runtime.txt` | Exact compute runtime versions: ocloc and the files the GPU runtime libraries resolve to. |
 | minimal | kernel_log | `kernel/kmsg.txt` | Kernel log of the current boot, with driver and GPU messages. |
 | default | kernel_log | `kernel/kmsg-prev-boot.txt` | Kernel log of the previous boot, for crashes and hangs. |
+| default | kernel_log | `kernel/gpu-history.txt` | Kernel events of each GPU over the last 30 days: page faults, resets, timeouts, wedged, PCI error recovery. |
 | minimal | - | `kernel/modinfo-xe.txt` | Version and parameters of the xe kernel driver. |
 | default | - | `kernel/modinfo-i915.txt` | Version and parameters of the i915 kernel driver. |
 | minimal | - | `kernel/config.txt` | Kernel build configuration for the GPU driver, debug checks and IOMMU. |
@@ -624,6 +625,23 @@ Notes on the Linux table:
   and IOMMU faults are kept for any device, since a GPU hang often surfaces there first. Read these
   first; a noisy boot cannot push the first error out of them. They are entries of the kernel log
   sources and have no row of their own in `--list`.
+- `kernel/gpu-history.txt` is the history of each GPU's kernel messages over the last 30 days (the
+  `--since` window when it is longer, up to 3650 days), across reboots. The journal tags a message with
+  the device that printed it, so one `journalctl` run with a match per GPU and per bridge above it
+  answers without reading the whole journal; the run reads the newest 32 MiB of it. A bridge's lines
+  count for every selected GPU below it, even when the recovery the bridge reports was for another
+  device behind the same bridge. The messages are sorted into `page-fault`, `cat-error`, `job-timeout`,
+  `engine-reset` (one engine), `gpu-reset` (the whole chip), `coredump`, `wedged`, `pci-recovery`,
+  `guc-failure` (GuC load, init or communication) and `driver-load` (a second run finds the
+  `Initialized xe` and `Initialized i915` lines, which carry no device); a `SIGID=<n>` is counted by
+  number, with no meaning attached. The file starts with a `result:` line (events, GPUs, boots, days,
+  and what is flagged), then a count per GPU, UTC day and kind, the episodes (events of one GPU less
+  than 60 s apart, driver loads left out), and the matched lines, the newest 1 MiB of them (8 MiB with
+  `--full`), oldest first. Flagged are `wedged`, `pci-recovery` and `error-without-fault` (a job
+  timeout, engine or GPU reset or GuC failure in an episode with no page fault or CAT error before
+  it), each with the GPU and the UTC date. The line also appears in `results.txt`. If the driver load
+  search cannot run (too little time left, or `journalctl` has no pattern support), the file says so
+  and the other kinds are unaffected.
 - `system/dmi-serials/` is an identifying source: it holds platform serial numbers and is skipped
   while redacting; use `--no-redact` to collect it.
 - `xpu-smi/<dev>/discovery.json` needs `root`: without it `xpu-smi` cannot read the DMI tables and
@@ -1077,7 +1095,7 @@ and the manifest `gate` entry use these five names:
 
 | Gate | Needs (exact text) | Covers |
 |---|---|---|
-| `kernel_log` | root, CAP_SYSLOG, membership of the 'adm' or 'systemd-journal' group, or sysctl kernel.dmesg_restrict=0 | `kernel/kmsg.txt`, `kernel/kmsg-prev-boot.txt`, `system/syslog` |
+| `kernel_log` | root, CAP_SYSLOG, membership of the 'adm' or 'systemd-journal' group, or sysctl kernel.dmesg_restrict=0 | `kernel/kmsg.txt`, `kernel/kmsg-prev-boot.txt`, `kernel/gpu-history.txt`, `system/syslog` |
 | `device_access` | membership of the 'render' group, or root | the `xpu-smi` queries, `clinfo`, `vainfo`, `vpl-inspect`, `vulkaninfo`, `eglinfo`, `sycl-ls`, `intel_gpu_top`, the Level Zero enumeration (`tools/level-zero.txt`), the Level Zero metrics check (`tools/level-zero-metrics.txt`), the compile checks (`tools/level-zero-build.txt`, `tools/opencl-build.txt`), the `--probe` fill |
 | `root` | root | debugfs, coredumps, the i915 error state, firmware crash logs, the `igsc` firmware versions, the SELinux audit log, the `--trace` recording, `drm-ras` counters, owner-only sysfs attributes, most `xe` module parameters, the `drm.debug` mask, DMI serial numbers, `iclg` crash logs, the detailed `xpu-smi discovery` (DMI tables), other users' DRM clients, and the environment, libraries and wait channels of another user's `--pid` process (the process's own user can read them too) |
 | `sys_admin` | root or CAP_SYS_ADMIN | PCI configuration space beyond the first 64 bytes: `lspci -vvv` link and AER detail, `lspci -xxxx`; `/proc/iomem` addresses |

@@ -674,6 +674,7 @@ const DRIVER_ERRORS: Layer = Layer {
         "devices/<dev>/ras-counters.json",
         "kernel/kmsg.txt",
         "kernel/kmsg-prev-boot.txt",
+        "kernel/gpu-history.txt",
         "timeline.txt",
     ]),
 };

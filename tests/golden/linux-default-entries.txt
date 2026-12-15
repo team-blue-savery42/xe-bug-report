@@ -155,6 +155,7 @@
 ./dumps/0000-03-00.0/pmt-crashlog2.txt
 ./kernel/dkms.txt
 ./kernel/firmware.txt
+./kernel/gpu-history.txt
 ./kernel/kmsg-prev-boot.txt
 ./kernel/kmsg.txt
 ./kernel/modinfo-i915.txt
