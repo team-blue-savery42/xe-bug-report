@@ -166,7 +166,7 @@ Options:
       --json               Print the result as JSON
       --xpu-smi <path>     The xpu-smi executable (default: xpu-smi on PATH, then next to xe-bug-report)
       --timeout <seconds>  Seconds for the whole run (default: 600, 0 disables the deadline)
-      --pid <pid,...>      Processes to describe: GPU libraries mapped, GPU environment, thread states (Linux; comma-separated)
+      --pid <pid,...>      Processes to describe: DRM device nodes open, GPU libraries mapped, GPU environment, thread states (Linux; comma-separated)
       --probe              Check that each GPU completes a small memory fill; submits work to the GPU (Linux)
       --ignore-gpu-state   Read every GPU even when the kernel log says it is failed or wedged (Linux)
       --attach <path>      A file or directory to include under attachments/ (repeatable; text is redacted, binary files are not)
@@ -274,11 +274,14 @@ Details of the options:
 - `--pid` names processes to describe (Linux only; repeatable or comma-separated), for example the
   application that hangs or crashes on the GPU. For each one `processes/<pid>/` holds `status.txt`
   (command name, state, thread count, and the state and kernel wait channel of each thread, at most
-  256), `environment.txt` (its GPU runtime variables, by the same allowlist as `system/env.txt`) and
-  `libraries.txt` (the GPU runtime libraries mapped into it, from `/proc/<pid>/maps`). A process that
-  is not running is an error that names it. Another user's process needs root: its environment,
-  libraries and wait channels are then `skipped` with that reason, file by file. On Windows the
-  option is refused.
+  256), `gpu-fds.txt` (each open descriptor that is a DRM device node: the quoted path the process sees, its
+  `major:minor` and the host `/dev/dri` node with the same number, flagged `name differs from host
+  node` when the names differ, as after a container `--device` remap), `environment.txt` (its GPU
+  runtime variables, by the same allowlist as `system/env.txt`) and `libraries.txt` (the GPU runtime
+  libraries mapped into it, from `/proc/<pid>/maps`). Device nodes are matched by their number and
+  never opened. A process that is not running is an error that names it. Another user's process
+  needs root: its descriptors, environment, libraries and wait channels are then `skipped` with that
+  reason, file by file. On Windows the option is refused.
 - `--probe` checks that each GPU still completes the work it accepts (Linux only; refused on
   Windows). It submits a 4 KiB memory fill to every Level Zero device and waits up to 5 seconds for
   it; when that completes and the device has a copy-only engine group (the blitter), the same fill
@@ -522,7 +525,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | default | - | `system/display-session.txt` | Login sessions (type, desktop, seat, state) and the process that holds DRM master on each GPU. |
 | default | - | `system/gpu-activity.txt` | Two readings 2 s apart: each GT's frequency, idle residency and throttle reasons, and each client's engine use. |
 | default | root | `system/igsc.txt` | GSC firmware, firmware data and option ROM versions of each discrete GPU. |
-| minimal | root | `processes/<pid>/` | GPU libraries, GPU runtime environment and thread wait states of a process (--pid). |
+| minimal | root | `processes/<pid>/` | GPU device nodes, libraries, runtime environment and thread wait states of a process (--pid). |
 | default | - | `pci/lspci-nn.txt` | PCI devices with numeric ids. |
 | default | - | `pci/lspci-tree.txt` | PCI topology as a tree. |
 | minimal | - | `pci/<dev>/link-chain.txt` | Link speed, width, error counters and power state of the GPU and every bridge above it. |
@@ -1109,7 +1112,7 @@ and the manifest `gate` entry use these five names:
 |---|---|---|
 | `kernel_log` | root, CAP_SYSLOG, membership of the 'adm' or 'systemd-journal' group, or sysctl kernel.dmesg_restrict=0 | `kernel/kmsg.txt`, `kernel/kmsg-prev-boot.txt`, `kernel/gpu-history.txt`, `system/syslog` |
 | `device_access` | membership of the 'render' group, or root | the `xpu-smi` queries, `clinfo`, `vainfo`, `vpl-inspect`, `vulkaninfo`, `eglinfo`, `sycl-ls`, `intel_gpu_top`, the Level Zero enumeration (`tools/level-zero.txt`), the Level Zero metrics check (`tools/level-zero-metrics.txt`), the compile checks (`tools/level-zero-build.txt`, `tools/opencl-build.txt`), the `--probe` fill |
-| `root` | root | debugfs, coredumps, the i915 error state, firmware crash logs, the `igsc` firmware versions, the SELinux audit log, the `--trace` recording, `drm-ras` counters, owner-only sysfs attributes, most `xe` module parameters, the `drm.debug` mask, DMI serial numbers, `iclg` crash logs, the detailed `xpu-smi discovery` (DMI tables), other users' DRM clients, and the environment, libraries and wait channels of another user's `--pid` process (the process's own user can read them too) |
+| `root` | root | debugfs, coredumps, the i915 error state, firmware crash logs, the `igsc` firmware versions, the SELinux audit log, the `--trace` recording, `drm-ras` counters, owner-only sysfs attributes, most `xe` module parameters, the `drm.debug` mask, DMI serial numbers, `iclg` crash logs, the detailed `xpu-smi discovery` (DMI tables), other users' DRM clients, and the descriptors, environment, libraries and wait channels of another user's `--pid` process (the process's own user can read them too) |
 | `sys_admin` | root or CAP_SYS_ADMIN | PCI configuration space beyond the first 64 bytes: `lspci -vvv` link and AER detail, `lspci -xxxx`; `/proc/iomem` addresses |
 | `elevated` | an elevated (Administrator) prompt | Windows: `dumps/listings.txt`, `dumps/wer-kernel-reports.txt`, `system/power-requests.txt`, `system/bcdedit.txt`, the `--trace` recording |
 
@@ -1221,7 +1224,7 @@ xe-bug-report-20261110T163000Z.zip
              probe.txt, the --probe result (Linux);
              driver and device listings (Windows)
   pci/       lspci output per GPU and upstream bridge (Linux)
-  processes/ <pid>/ status, GPU environment and GPU libraries of each --pid process (Linux)
+  processes/ <pid>/ status, DRM nodes, GPU environment and GPU libraries of each --pid process (Linux)
   dumps/     <dev>/ device coredumps and raw firmware crash logs (Linux);
              crash dump listings (Windows)
   packages/  installed GPU stack packages, or the driver list (Windows)

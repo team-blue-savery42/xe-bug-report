@@ -15,6 +15,7 @@ pub mod drm_clients;
 pub mod drm_ras;
 pub mod extract;
 pub mod gate;
+pub mod gpu_fds;
 pub mod gpu_state;
 pub mod gpus;
 pub mod history;
@@ -855,10 +856,10 @@ fn process_sources(options: &SourceOptions) -> Vec<Source> {
             builtin(
                 &dir,
                 move |reader| {
-                    process::process_report(reader, &Path::new("/proc").join(pid.to_string()), &path)
+                    process::process_report(reader, Path::new("/"), &Path::new("/proc").join(pid.to_string()), &path)
                 },
                 Profile::Minimal,
-                "GPU libraries, GPU runtime environment and thread wait states of a process (--pid).",
+                "GPU device nodes, libraries, runtime environment and thread wait states of a process (--pid).",
             )
             .gate(Gate::Root)
             .timeout(PROCESS_TIMEOUT)

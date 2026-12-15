@@ -68,6 +68,7 @@ fn fake_process(root: &Path) {
         "PATH=/usr/bin\0ZE_AFFINITY_MASK=0\0NEO_CACHE_DIR=/srv/acme/cache\0API_TOKEN=x\0\0HOME=/h\0",
     );
     put(root, "maps", MAPS);
+    std::fs::create_dir_all(root.join("fd")).unwrap();
     put(root, "task/42/stat", "42 (app) S 1 42 42");
     put(root, "task/42/wchan", "0");
     put(root, "task/43/stat", "43 (ze worker) D 1 42 42");
@@ -79,11 +80,16 @@ fn a_readable_process_gives_three_files() {
     let dir = tempfile::tempdir().unwrap();
     fake_process(dir.path());
     let reader = FsReader::default();
-    let produced = process_report(&reader, dir.path(), "processes/42/");
+    let produced = process_report(&reader, dir.path(), dir.path(), "processes/42/");
     let names: Vec<&str> = produced.iter().map(|p| p.rel_path.as_str()).collect();
     assert_eq!(
         names,
-        ["processes/42/status.txt", "processes/42/environment.txt", "processes/42/libraries.txt"]
+        [
+            "processes/42/status.txt",
+            "processes/42/gpu-fds.txt",
+            "processes/42/environment.txt",
+            "processes/42/libraries.txt"
+        ]
     );
     assert!(produced.iter().all(|p| p.status == Status::Collected), "{produced:?}");
 
@@ -92,9 +98,11 @@ fn a_readable_process_gives_three_files() {
         status,
         "comm: app\nState: S (sleeping)\nThreads: 2\n\nthreads (tid, state, wchan):\n42 S -\n43 D dma_fence_default_wait\n"
     );
-    let environment = data_text(&produced[1].data);
+    let fds = data_text(&produced[1].data);
+    assert!(fds.starts_with("fd path major:minor host-node\n(no DRM device node is open)\n"), "{fds}");
+    let environment = data_text(&produced[2].data);
     assert_eq!(environment, "NEO_CACHE_DIR=<path>\nZE_AFFINITY_MASK=0\n");
-    let libraries = data_text(&produced[2].data);
+    let libraries = data_text(&produced[3].data);
     assert!(libraries.starts_with("/usr/lib/libze_loader.so.1.32.0\n"), "{libraries}");
     // The command line is never read.
     let asked = reader.asked.lock().unwrap();
@@ -110,11 +118,12 @@ fn a_process_without_gpu_libraries_or_variables_says_so() {
     put(dir.path(), "status", "State:\tR (running)\nThreads:\t1\n");
     put(dir.path(), "environ", "PATH=/usr/bin\0");
     put(dir.path(), "maps", "7f00-7f01 r-xp 00000000 103:02 9 /usr/lib/libc.so.6\n");
-    let produced = process_report(&FsReader::default(), dir.path(), "processes/7/");
+    std::fs::create_dir_all(dir.path().join("fd")).unwrap();
+    let produced = process_report(&FsReader::default(), dir.path(), dir.path(), "processes/7/");
     assert_eq!(data_text(&produced[0].data).lines().next(), Some("comm: "));
     assert!(data_text(&produced[0].data).contains("(the thread list could not be read)"));
-    assert_eq!(data_text(&produced[1].data), "(no GPU runtime variables set)\n");
-    assert_eq!(data_text(&produced[2].data), "(no GPU runtime library is mapped)\n");
+    assert_eq!(data_text(&produced[2].data), "(no GPU runtime variables set)\n");
+    assert_eq!(data_text(&produced[3].data), "(no GPU runtime library is mapped)\n");
 }
 
 /// Denies `environ`, `maps` and `wchan`, as the kernel does for another user's process.
@@ -138,7 +147,7 @@ impl Reader for OtherUser {
 fn another_users_process_records_why_per_file() {
     let dir = tempfile::tempdir().unwrap();
     fake_process(dir.path());
-    let produced = process_report(&OtherUser(FsReader::default()), dir.path(), "processes/42/");
+    let produced = process_report(&OtherUser(FsReader::default()), dir.path(), dir.path(), "processes/42/");
     assert_eq!(produced[0].status, Status::Collected);
     let status = data_text(&produced[0].data);
     assert!(status.contains("43 D ?\n"), "{status}");
@@ -146,7 +155,7 @@ fn another_users_process_records_why_per_file() {
         status.contains("(wait channels denied; needs root (or the user that owns the process))"),
         "{status}"
     );
-    for denied in &produced[1..] {
+    for denied in &produced[2..] {
         assert_eq!(denied.status, Status::Skipped);
         assert_eq!(denied.reason, "needs root (or the user that owns the process)");
         assert!(denied.data.is_empty());
@@ -156,8 +165,8 @@ fn another_users_process_records_why_per_file() {
 #[test]
 fn an_exited_process_is_skipped_not_failed() {
     let dir = tempfile::tempdir().unwrap();
-    let produced = process_report(&FsReader::default(), &dir.path().join("gone"), "processes/9/");
-    assert_eq!(produced.len(), 3);
+    let produced = process_report(&FsReader::default(), dir.path(), &dir.path().join("gone"), "processes/9/");
+    assert_eq!(produced.len(), 4);
     for item in produced {
         assert_eq!(item.status, Status::Skipped, "{item:?}");
         assert_eq!(item.reason, "the process has exited");
@@ -171,8 +180,49 @@ fn the_thread_list_is_bounded() {
     for tid in 1..=(MAX_THREADS as u32 + 3) {
         std::fs::create_dir_all(dir.path().join("task").join(tid.to_string())).unwrap();
     }
-    let produced = process_report(&FsReader::default(), dir.path(), "processes/1/");
+    let produced = process_report(&FsReader::default(), dir.path(), dir.path(), "processes/1/");
     let status = data_text(&produced[0].data);
     assert_eq!(status.lines().filter(|l| l.ends_with(" ? ?")).count(), MAX_THREADS);
     assert!(status.contains("(3 more threads not listed)"), "{status}");
+}
+
+#[test]
+fn a_directory_that_cannot_be_listed_says_why() {
+    use std::io::{Error, ErrorKind};
+    let denied = io_failure("processes/42/gpu-fds.txt", &Error::from(ErrorKind::PermissionDenied));
+    assert_eq!(
+        (denied.status, denied.reason.as_str()),
+        (Status::Skipped, "needs root (or the user that owns the process)")
+    );
+    let gone = io_failure("processes/42/gpu-fds.txt", &Error::from(ErrorKind::NotFound));
+    assert_eq!((gone.status, gone.reason.as_str()), (Status::Skipped, "the process has exited"));
+    let failed = io_failure("processes/42/gpu-fds.txt", &Error::other("boom"));
+    assert_eq!((failed.status, failed.reason.as_str()), (Status::Failed, "error: boom"));
+}
+
+#[test]
+fn a_renamed_node_is_flagged_end_to_end() {
+    let dir = tempfile::tempdir().unwrap();
+    fake_process(dir.path());
+    // The process sees the node as renderD128; the host calls the same device renderD129.
+    std::os::unix::fs::symlink("/dev/dri/renderD128", dir.path().join("fd/9")).unwrap();
+    std::os::unix::fs::symlink("/dev/null", dir.path().join("fd/3")).unwrap();
+    put(dir.path(), "dev/dri/renderD129", "");
+    put(dir.path(), "dev/dri/card0", "");
+    let rdev = |path: &Path| -> std::io::Result<Option<u64>> {
+        if path.starts_with(dir.path().join("dev/dri")) {
+            return Ok(Some((226 << 8) | if path.ends_with("card0") { 0 } else { 129 }));
+        }
+        Ok(match std::fs::read_link(path)?.to_str().unwrap() {
+            "/dev/dri/renderD128" => Some((226 << 8) | 129),
+            _ => Some((1 << 8) | 3),
+        })
+    };
+    let out = gpu_fds_report(dir.path(), dir.path(), "processes/42/gpu-fds.txt", rdev);
+    assert_eq!(out.status, Status::Collected);
+    assert_eq!(
+        data_text(&out.data),
+        "fd path major:minor host-node\n9 \"/dev/dri/renderD128\" 226:129 \"{}\" name differs from host node\n"
+            .replace("{}", &dir.path().join("dev/dri/renderD129").to_string_lossy())
+    );
 }
