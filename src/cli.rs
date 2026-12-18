@@ -79,6 +79,8 @@ pub struct Args {
     pub pids: Vec<u32>,
     /// `--probe`: submit a small fill to each GPU and wait for it.
     pub probe: bool,
+    /// `--nvm`: copy the flash image of each GPU.
+    pub nvm: bool,
     /// `--ignore-gpu-state`: read every GPU even when the kernel log says it is failed or wedged.
     pub ignore_gpu_state: bool,
     /// `--attach`: files and directories to include, in the typed order.
@@ -106,6 +108,7 @@ impl Default for Args {
             devices: Vec::new(),
             pids: Vec::new(),
             probe: false,
+            nvm: false,
             ignore_gpu_state: false,
             attachments: Vec::new(),
             trace: None,
@@ -145,7 +148,7 @@ fn command() -> Command {
         .override_usage(
             "xe-bug-report [--output <file>] [--device <bdf,...>] [--minimal | --full] [--samples <n>]\n       \
              [--since <duration>] [--no-redact] [--list] [--json] [--xpu-smi <path>] [--timeout <seconds>]\n       \
-             [--pid <pid,...>] [--probe] [--ignore-gpu-state] [--attach <path>]... [--trace <seconds>]\n       \
+             [--pid <pid,...>] [--probe] [--nvm] [--ignore-gpu-state] [--attach <path>]... [--trace <seconds>]\n       \
              [--verbose]\n       \
              xe-bug-report diff <a.zip> <b.zip>\n       \
              xe-bug-report --version | -v\n       \
@@ -235,6 +238,12 @@ fn command() -> Command {
                 .long("probe")
                 .action(ArgAction::SetTrue)
                 .help("Check that each GPU completes a small memory fill; submits work to the GPU (Linux)"),
+        )
+        .arg(
+            Arg::new("nvm")
+                .long("nvm")
+                .action(ArgAction::SetTrue)
+                .help("Copy the flash image of each GPU as the kernel exposes it; needs root (Linux)"),
         )
         .arg(
             Arg::new("ignore-gpu-state")
@@ -405,6 +414,10 @@ where
     if probe && !cfg!(target_os = "linux") {
         return Err(usage("--probe is supported on Linux only".to_owned()));
     }
+    let nvm = matches.get_flag("nvm");
+    if nvm && !cfg!(target_os = "linux") {
+        return Err(usage("--nvm is supported on Linux only".to_owned()));
+    }
     let trace = matches.get_one::<u64>("trace").map(|&seconds| Duration::from_secs(seconds));
 
     let since = match matches.get_one::<String>("since") {
@@ -438,6 +451,7 @@ where
         devices,
         pids,
         probe,
+        nvm,
         ignore_gpu_state: matches.get_flag("ignore-gpu-state"),
         attachments,
         trace,

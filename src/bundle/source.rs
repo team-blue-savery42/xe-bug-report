@@ -549,6 +549,8 @@ pub struct SourceOptions {
     pub pids: Vec<u32>,
     /// `--probe`: run the Level Zero liveness probe, which submits work to the GPU.
     pub probe: bool,
+    /// `--nvm`: copy the flash image of each GPU.
+    pub nvm: bool,
     /// `--attach`: files and directories to include, already checked to exist.
     pub attachments: Vec<PathBuf>,
     /// `xpu-smi dump` samples per device, 1 s apart; 0 disables.

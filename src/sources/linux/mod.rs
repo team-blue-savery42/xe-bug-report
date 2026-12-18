@@ -25,6 +25,7 @@ pub mod igsc;
 pub mod kmsg;
 pub mod liveness;
 pub mod numa;
+pub mod nvm;
 pub mod origin;
 pub mod packages;
 pub mod pci_config;
@@ -1369,6 +1370,40 @@ pub fn probe_source(options: &SourceOptions) -> Option<Source> {
         .group(PROBE_GROUP)
         .checkpoint()
     })
+}
+
+/// The `--nvm` rows, when asked for: the flash image of each GPU, copied as the kernel exposes it.
+///
+/// The reads go through the GPU's own flash controller, so they are gated like the driver reads
+/// and run after every source that only reads; the archive is flushed to disk before each one.
+/// A guard group of its own keeps a flash that does not answer from costing the device's other
+/// sources.
+#[must_use]
+pub fn nvm_sources(options: &SourceOptions) -> Vec<Source> {
+    if !options.nvm {
+        return Vec::new();
+    }
+    options
+        .devices
+        .iter()
+        .map(|device| {
+            let rel_dir = format!("dumps/{}/", device.bdf.dir_name());
+            let (dir, os_path) = (rel_dir.clone(), device.os_path.clone());
+            builtin(
+                &format!("{rel_dir}nvm*"),
+                move |reader| nvm::nvm_images(reader, Path::new(&os_path), Path::new(nvm::DEV_DIR), &dir),
+                Profile::Minimal,
+                "Flash image of the GPU as the kernel exposes it, per partition, with its SHA-256 (--nvm).",
+            )
+            .gate(Gate::Root)
+            .binary()
+            .cap(nvm::NVM_PART_MAX)
+            .timeout(nvm::TIMEOUT)
+            .touches(Touch::Driver(device.bdf))
+            .group(&format!("{}:nvm", device_group(device)))
+            .checkpoint()
+        })
+        .collect()
 }
 
 /// The kernel messages logged while the collection ran; the last row of the table.

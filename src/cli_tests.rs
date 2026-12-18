@@ -353,6 +353,20 @@ fn probe_is_off_unless_asked() {
 }
 
 #[test]
+fn nvm_is_off_unless_asked_and_has_no_short_form() {
+    assert!(!parse(&[]).unwrap().nvm);
+    assert!(!parse(&["--full"]).unwrap().nvm);
+    if cfg!(target_os = "linux") {
+        assert!(parse(&["--nvm"]).unwrap().nvm);
+        assert!(parse(&["--nvm", "--minimal", "--probe"]).unwrap().nvm);
+    } else {
+        assert_eq!(usage_message(&["--nvm"]).0, "--nvm is supported on Linux only");
+    }
+    let Err(CliExit::Help(text)) = parse(&["--help"]) else { panic!("help") };
+    assert!(text.contains("--nvm"));
+}
+
+#[test]
 fn ignoring_the_gpu_state_is_opt_in() {
     assert!(!parse(&[]).unwrap().ignore_gpu_state);
     assert!(parse(&["--ignore-gpu-state"]).unwrap().ignore_gpu_state);

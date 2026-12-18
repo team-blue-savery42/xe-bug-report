@@ -17,6 +17,7 @@ pub mod guard;
 pub mod pci;
 pub mod procio;
 pub mod redact;
+pub mod sha256;
 pub mod sources;
 pub mod sys;
 pub mod timefmt;

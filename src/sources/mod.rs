@@ -3,8 +3,8 @@
 //!
 //! [`sources`] is the one table the collector, the manifest and `--list` share: the xpu-smi
 //! version row, the platform table, the xpu-smi views, the `--attach` attachments and, on Linux,
-//! the `--probe` row, the report of the GPU states and the kernel messages of the run, filtered by
-//! profile and in that order.
+//! the `--nvm` rows, the `--probe` row, the report of the GPU states and the kernel messages of the
+//! run, filtered by profile and in that order.
 
 pub mod attach;
 pub mod debug_keys;
@@ -496,8 +496,8 @@ fn platform_table(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
 }
 
 /// [`sources`] for given host tools: version row, platform table, xpu-smi views, attachments, on
-/// Linux the probe, the GPU state report and the kernel messages of the run, filtered by profile, in
-/// table order.
+/// Linux the flash copy, the probe, the GPU state report and the kernel messages of the run,
+/// filtered by profile, in table order.
 pub fn sources_with(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
     let mut all = vec![xpu_smi_version_source()];
     all.extend(platform_table(options, tools));
@@ -505,8 +505,9 @@ pub fn sources_with(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
     all.extend(attach::attachment_sources(&options.attachments));
     #[cfg(target_os = "linux")]
     {
-        // The probe is the only source that submits work, so it runs after everything that only
-        // reads, the xpu-smi views included.
+        // The flash copy and the probe go through the hardware, so they run after everything that
+        // only reads, the xpu-smi views included, and the flash copy first.
+        all.extend(linux::nvm_sources(options));
         all.extend(linux::probe_source(options));
         // Then the report of the states, so that it shows them as they are when everything else
         // has run.
