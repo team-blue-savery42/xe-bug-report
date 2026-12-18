@@ -364,8 +364,10 @@ pub struct Source {
     pub keep_lines: Vec<String>,
     /// Output containing it -> Truncated with gate.
     pub denied_marker: Option<String>,
-    /// Output containing it -> Skipped "not supported by this xpu-smi".
-    pub unsupported_marker: Option<String>,
+    /// Output containing any of them -> Skipped "not supported by this xpu-smi".
+    pub unsupported_marker: Vec<String>,
+    /// Output containing any of them -> Skipped "no management controller on this card".
+    pub no_device_marker: Vec<String>,
     /// false -> Skipped with gate. A plain probe: it runs before the checkpoint.
     pub available: Option<fn() -> bool>,
     /// One line for `--list`.
@@ -389,7 +391,8 @@ impl Source {
             checkpoint: false,
             keep_lines: Vec::new(),
             denied_marker: None,
-            unsupported_marker: None,
+            unsupported_marker: Vec::new(),
+            no_device_marker: Vec::new(),
             available: None,
             why,
         }
@@ -490,9 +493,14 @@ impl Source {
         self.denied_marker = Some(m.to_owned());
         self
     }
-    /// Output containing `m` is Skipped "not supported by this xpu-smi".
+    /// Output containing `m` is Skipped "not supported by this xpu-smi"; each call adds a marker.
     pub fn unsupported_marker(mut self, m: &str) -> Self {
-        self.unsupported_marker = Some(m.to_owned());
+        self.unsupported_marker.push(m.to_owned());
+        self
+    }
+    /// Output containing `m` is Skipped "no management controller on this card"; each call adds one.
+    pub fn no_device_marker(mut self, m: &str) -> Self {
+        self.no_device_marker.push(m.to_owned());
         self
     }
     /// `f()` false -> Skipped with the gate.

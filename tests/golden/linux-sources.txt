@@ -108,6 +108,10 @@ default  device_access  xpu-smi/0000-03-00.0/ps.json                 Processes u
 default  device_access  xpu-smi/0000-03-00.0/ras-counters.csv        RAS error counters as the query fields report them.
 default  device_access  xpu-smi/raslog/                              Hardware RAS error records (CPER) of all devices.
 default  root           xpu-smi/0000-03-00.0/crashlog/               Firmware crash log records.
+default  root           xpu-smi/0000-03-00.0/amc-crash/              Crash logs of the card's management controller.
+default  root           xpu-smi/0000-03-00.0/amc-gpu-crash/          GPU crash logs read through the management controller.
+default  root           xpu-smi/0000-03-00.0/amc-telemetry/          Bulk telemetry read through the management controller.
+default  root           xpu-smi/0000-03-00.0/amc-trace/              System trace log of the card's management controller.
 default  device_access  xpu-smi/0000-03-00.0/samples.csv             Metric samples taken one second apart.
 minimal  -              attachments/1-kernel.spv/                    A file or directory given with --attach; text is redacted, binary files are not.
 minimal  device_access  devices/probe.txt                            Whether each GPU completes a small memory fill (--probe; submits work to the GPU).

@@ -454,7 +454,7 @@ fn ras_counter_sources() {
         assert_eq!(csv.gate, Gate::DeviceAccess);
         assert_eq!(csv.group, format!("device:{bdf}"));
         assert_eq!(csv.timeout, Duration::from_secs(30));
-        assert_eq!(csv.unsupported_marker.as_deref(), Some("No valid metrics matched"));
+        assert_eq!(csv.unsupported_marker, ["No valid metrics matched"]);
         let args = xpu_args(csv);
         assert_eq!(args.len(), 3);
         assert!(args[0].starts_with("--query-gpu="));
@@ -1033,4 +1033,43 @@ fn the_kernel_messages_row_passes_the_recorded_start_through() {
         drop(run(&NoFiles));
     }
     assert_eq!(*seen.lock().unwrap(), [start, (None, None)]);
+}
+
+#[test]
+fn the_management_controller_files_are_read_per_device_on_linux_only() {
+    let o = options(Profile::Full, 5);
+    let linux = views_for(&o, &DEBIAN, true);
+    let windows = views_for(&o, &DEBIAN, false);
+    let rows = [
+        ("amc-crash", "1", "Crash logs of the card's management controller."),
+        ("amc-gpu-crash", "3", "GPU crash logs read through the management controller."),
+        ("amc-telemetry", "4", "Bulk telemetry read through the management controller."),
+        ("amc-trace", "2", "System trace log of the card's management controller."),
+    ];
+    let order = paths(&linux);
+    for (dir, bdf) in [("0000-03-00.0", "0000:03:00.0"), ("0000-84-00.0", "0000:84:00.0")] {
+        let mut last = order.iter().position(|p| *p == format!("xpu-smi/{dir}/ras-counters.csv")).unwrap();
+        for (name, filetype, why) in rows {
+            let path = format!("xpu-smi/{dir}/{name}/");
+            let row = find(&linux, &path);
+            let file = format!("{{outdir}}/{name}.bin");
+            assert_eq!(
+                xpu_args(row),
+                ["amc", "--file", "-d", bdf, "--filetype", filetype, "--filename", &file]
+            );
+            assert_eq!(row.gate, Gate::Root);
+            assert_eq!(row.profile, Profile::Default);
+            assert_eq!(row.timeout, Duration::from_secs(120));
+            assert_eq!(row.group, format!("device:{bdf}"));
+            assert_eq!(row.content, crate::bundle::source::Content::Binary);
+            assert_eq!(row.why, why);
+            assert_eq!(row.unsupported_marker, [UNKNOWN_SUBCOMMAND_MARKER]);
+            assert_eq!(row.no_device_marker, AMC_NO_DEVICE_MARKERS);
+            assert!(!has(&windows, &path));
+            // Crash logs first, the long trace last.
+            let at = order.iter().position(|p| *p == path).unwrap();
+            assert!(at > last, "{path}");
+            last = at;
+        }
+    }
 }
