@@ -1966,3 +1966,23 @@ fn each_no_device_message_skips_with_its_own_reason_and_writes_nothing() {
         outdir_source("d/", "echo data > \"$0/f.bin\"").binary().no_device_marker("has no AMC card.");
     assert_eq!(run_one(source).status, Status::Collected);
 }
+
+#[test]
+fn an_unprivileged_link_chain_is_truncated_with_the_sys_admin_gate() {
+    use crate::sources::linux::pcie::link_chain;
+    let dir = crate::procio::PrivateTempDir::create("chain").unwrap();
+    let root = dir.path().to_owned();
+    fs::create_dir_all(root.join("0000:03:00.0")).unwrap();
+    fs::write(root.join("0000:03:00.0/current_link_speed"), "16.0 GT/s PCIe\n").unwrap();
+    // What sysfs hands a reader without CAP_SYS_ADMIN: the first 64 bytes.
+    fs::write(root.join("0000:03:00.0/config"), [0u8; 64]).unwrap();
+    let gpu = PciAddress::parse("0000:03:00.0").unwrap();
+    let os_path = "/sys/devices/pci0000:00/0000:00:01.0/0000:03:00.0";
+    let rel = "pci/x/link-chain.txt";
+    let source =
+        builtin(rel, move |reader| link_chain(reader, &root, &gpu, os_path, rel)).gate(Gate::SysAdmin);
+    let out = run(vec![source]);
+    assert_eq!(out.artifacts[0].status, Status::Truncated);
+    assert_eq!(out.artifacts[0].gate, Gate::SysAdmin);
+    assert!(out.text(rel).contains("ACS: needs root"));
+}

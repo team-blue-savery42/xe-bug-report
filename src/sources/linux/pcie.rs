@@ -10,11 +10,11 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use crate::bundle::source::{Produced, Reader};
+use crate::bundle::source::{Gate, Produced, ReadOutcome, Reader, Status};
 use crate::pci::PciAddress;
 use crate::units::Bytes;
 
-use super::debugfs::collected;
+use super::debugfs::{collected, read_head};
 use super::probes::{attribute_line, link_name, list_names, read_text, read_value};
 use super::text::upstream_bridges;
 
@@ -65,6 +65,24 @@ const CHAIN_ATTRIBUTES: &[&str] = &[
 const BAR_LINES: usize = 7;
 /// Size cap of a `resource` file.
 const RESOURCE_MAX: Bytes = Bytes::kib(4);
+/// The whole configuration space of a PCIe device, extended capabilities included.
+const CONFIG_MAX: Bytes = Bytes::kib(4);
+/// Where the extended capability list starts.
+const EXTENDED_START: usize = 0x100;
+/// The extended capability id of Access Control Services.
+const ACS_CAPABILITY: u16 = 0x000d;
+/// Most extended capabilities followed, so a corrupt list ends.
+const EXTENDED_HOPS_MAX: usize = 64;
+/// The ACS capability and control bits, from `pci_regs.h`: the same bit positions in both registers.
+const ACS_BITS: [(u16, &str); 7] =
+    [(0x01, "SV"), (0x02, "TB"), (0x04, "RR"), (0x08, "CR"), (0x10, "UF"), (0x20, "EC"), (0x40, "DT")];
+/// The control bits that redirect peer-to-peer traffic up to the root complex instead of letting it
+/// go straight to the peer: P2P request redirect (RR) and completion redirect (CR). Egress control
+/// (EC) blocks or filters instead of redirecting, so it is shown per hop but not counted here.
+const ACS_REDIRECT: u16 = 0x04 | 0x08;
+/// The most a non-root reader gets of the config file: sysfs stops there (128 for a CardBus
+/// header), so a shorter read means the extended space was withheld, not absent.
+const CONFIG_UNPRIVILEGED_MAX: usize = 128;
 /// Size cap of the reserved regions of an IOMMU group.
 const RESERVED_MAX: Bytes = Bytes::kib(4);
 /// Most members listed for an IOMMU group.
@@ -149,6 +167,79 @@ pub fn link_summary(
     Some(line)
 }
 
+/// What the configuration space says about Access Control Services.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Acs {
+    /// The read stopped at the unprivileged size: the extended space needs root.
+    NeedsRoot,
+    /// A conventional PCI device: the config space ends before the extended space.
+    NoExtended,
+    /// The extended space could not be read; the reason.
+    Unreadable(&'static str),
+    /// The device has no ACS capability.
+    Absent,
+    /// The capability and control registers.
+    Present { cap: u16, ctl: u16 },
+}
+
+/// The ACS registers in a configuration space read, found by walking the extended capabilities.
+///
+/// The list ends at an empty header, at a pointer that is not forward and aligned, at a loop or
+/// after [`EXTENDED_HOPS_MAX`] capabilities.
+#[must_use]
+pub fn acs_state(config: &[u8]) -> Acs {
+    let word = |at: usize| config.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    if config.len() <= CONFIG_UNPRIVILEGED_MAX {
+        return Acs::NeedsRoot;
+    }
+    if config.len() < EXTENDED_START + 4 {
+        return Acs::NoExtended;
+    }
+    // A device in D3cold or off the bus reads all ones; an empty list reads all zeros.
+    if config[EXTENDED_START..EXTENDED_START + 4] == [0xff; 4] {
+        return Acs::Unreadable("extended space reads all ones");
+    }
+    let mut at = EXTENDED_START;
+    let mut seen = Vec::new();
+    for _ in 0..EXTENDED_HOPS_MAX {
+        let (Some(id), Some(link)) = (word(at), word(at + 2)) else { break };
+        if id == 0 && link == 0 {
+            break;
+        }
+        if id == ACS_CAPABILITY {
+            return match (word(at + 4), word(at + 6)) {
+                (Some(cap), Some(ctl)) => Acs::Present { cap, ctl },
+                _ => Acs::Absent,
+            };
+        }
+        seen.push(at);
+        let next = usize::from(link >> 4);
+        if next < EXTENDED_START || !next.is_multiple_of(4) || seen.contains(&next) {
+            break;
+        }
+        at = next;
+    }
+    Acs::Absent
+}
+
+/// The names of the bits of `value` that are set, in register order; `none` when none is.
+fn acs_bits(value: u16) -> String {
+    let names: Vec<&str> =
+        ACS_BITS.iter().filter(|(bit, _)| value & bit != 0).map(|(_, name)| *name).collect();
+    if names.is_empty() { "none".to_owned() } else { names.join(" ") }
+}
+
+/// The `ACS:` line of a device.
+fn acs_line(acs: Acs) -> String {
+    match acs {
+        Acs::NeedsRoot => "ACS: needs root".to_owned(),
+        Acs::NoExtended => "ACS: not present (no extended space)".to_owned(),
+        Acs::Unreadable(why) => format!("ACS: unreadable ({why})"),
+        Acs::Absent => "ACS: not present".to_owned(),
+        Acs::Present { cap, ctl } => format!("ACS: cap {}, ctl {}", acs_bits(cap), acs_bits(ctl)),
+    }
+}
+
 /// One device of the link chain: the attributes that exist, then the ASPM files of its `link`
 /// directory. `partner` is the device at the other end of its link.
 fn chain_block(
@@ -157,7 +248,7 @@ fn chain_block(
     bdf: &PciAddress,
     role: &str,
     partner: Option<&PciAddress>,
-) -> String {
+) -> (String, Acs) {
     let dir = devices_root.join(bdf.to_string());
     let value = |name: &str| read_value(reader, &dir.join(name)).unwrap_or_default();
     let partner_max = partner.map(|p| {
@@ -189,7 +280,15 @@ fn chain_block(
             attribute_line(reader, &format!("link/{name}"), &dir.join("link").join(&name))
         );
     }
-    text
+    let config = read_head(reader, &dir.join("config"), CONFIG_MAX);
+    let acs = match config.outcome {
+        ReadOutcome::Read => acs_state(&config.data),
+        ReadOutcome::Denied => Acs::NeedsRoot,
+        ReadOutcome::Missing => Acs::Unreadable("no config file"),
+        _ => Acs::Unreadable("config read failed"),
+    };
+    let _ = writeln!(text, "  {}", acs_line(acs));
+    (text, acs)
 }
 
 /// The link, error counters and power state of the GPU and of every bridge up to the root port.
@@ -208,6 +307,9 @@ pub fn link_chain(
     chain.extend(upstream_bridges(os_path));
     let last = chain.len() - 1;
     let mut text = String::new();
+    let mut redirect = Vec::new();
+    let mut unknown = Vec::new();
+    let mut needs_root = false;
     for (index, device) in chain.iter().enumerate() {
         let role = match index {
             0 => "GPU".to_owned(),
@@ -215,9 +317,37 @@ pub fn link_chain(
             i => format!("upstream bridge {i}"),
         };
         let partner = chain.get(if index % 2 == 0 { index + 1 } else { index - 1 });
-        text.push_str(&chain_block(reader, devices_root, device, &role, partner));
+        let (block, acs) = chain_block(reader, devices_root, device, &role, partner);
+        text.push_str(&block);
+        match acs {
+            Acs::NeedsRoot => {
+                needs_root = true;
+                unknown.push(format!("{device} (needs root)"));
+            }
+            Acs::Unreadable(_) => unknown.push(format!("{device} (unreadable)")),
+            Acs::Present { ctl, .. } if ctl & ACS_REDIRECT != 0 => redirect.push(device.to_string()),
+            _ => {}
+        }
     }
-    vec![collected(rel_path, text, "")]
+    let mut parts = Vec::new();
+    if !redirect.is_empty() {
+        parts.push(format!("ACS redirect enabled on {}", redirect.join(", ")));
+    }
+    if !unknown.is_empty() {
+        parts.push(format!("unknown on {}", unknown.join(", ")));
+    }
+    if parts.is_empty() {
+        text.push_str("p2p: no ACS redirect between the GPU and the root port\n");
+    } else {
+        let _ = writeln!(text, "p2p: {}", parts.join("; "));
+    }
+    let mut out = collected(rel_path, text, "");
+    if needs_root {
+        // Only the ACS lines are missing, but the row's gate says what would complete them.
+        out.status = Status::Truncated;
+        out.reason = format!("needs {}", Gate::SysAdmin.describe());
+    }
+    vec![out]
 }
 
 /// A byte count as `16 GiB`, `256 MiB`, `64 KiB` or `100 B`: the largest unit that divides it.

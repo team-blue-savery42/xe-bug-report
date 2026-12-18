@@ -2,6 +2,7 @@
 //! Unit tests for `src/sources/linux/pcie.rs`.
 
 use super::*;
+use crate::bundle::source::Status;
 use crate::procio::PrivateTempDir;
 use crate::sources::linux::testkit::{FsReader, put, text_of};
 
@@ -227,4 +228,189 @@ fn the_iommu_state_names_the_group_type_and_members() {
         "x",
     );
     assert!(text_of(&without[0].data).starts_with("group: (none: the device is not behind an IOMMU)\n"));
+}
+
+/// A configuration space of `len` bytes with extended capabilities `(id, offset, next)` and the
+/// ACS registers `(cap, ctl)` after the header of the one with id 0x000d.
+fn config(len: usize, caps: &[(u16, usize, usize)], acs: (u16, u16)) -> Vec<u8> {
+    let mut bytes = vec![0u8; len];
+    for &(id, at, next) in caps {
+        let header = u32::from(id) | 1 << 16 | (next as u32) << 20;
+        bytes[at..at + 4].copy_from_slice(&header.to_le_bytes());
+        if id == ACS_CAPABILITY {
+            bytes[at + 4..at + 6].copy_from_slice(&acs.0.to_le_bytes());
+            bytes[at + 6..at + 8].copy_from_slice(&acs.1.to_le_bytes());
+        }
+    }
+    bytes
+}
+
+#[test]
+fn acs_is_found_behind_other_extended_capabilities() {
+    let bytes = config(4096, &[(0x0001, 0x100, 0x140), (0x000d, 0x140, 0)], (0x5f, 0x25));
+    assert_eq!(acs_state(&bytes), Acs::Present { cap: 0x5f, ctl: 0x25 });
+    assert_eq!(acs_line(acs_state(&bytes)), "ACS: cap SV TB RR CR UF DT, ctl SV RR EC");
+}
+
+#[test]
+fn a_device_without_acs_or_with_a_capability_loop_ends_the_walk() {
+    let none = config(4096, &[(0x0001, 0x100, 0x140), (0x0003, 0x140, 0)], (0, 0));
+    assert_eq!(acs_state(&none), Acs::Absent);
+    let looped = config(4096, &[(0x0001, 0x100, 0x140), (0x0003, 0x140, 0x100)], (0, 0));
+    assert_eq!(acs_state(&looped), Acs::Absent);
+    assert_eq!(acs_state(&[0u8; 4096]), Acs::Absent);
+    // A pointer into the legacy space or off the end of the buffer also stops.
+    let wild = config(4096, &[(0x0001, 0x100, 0x040)], (0, 0));
+    assert_eq!(acs_state(&wild), Acs::Absent);
+}
+
+#[test]
+fn a_config_read_that_stops_early_needs_root_and_a_conventional_one_has_no_extended_space() {
+    assert_eq!(acs_state(&[0u8; 64]), Acs::NeedsRoot);
+    assert_eq!(acs_state(&[0u8; 128]), Acs::NeedsRoot);
+    assert_eq!(acs_state(&[0u8; 256]), Acs::NoExtended);
+    assert_eq!(acs_line(Acs::NoExtended), "ACS: not present (no extended space)");
+    // A capability whose registers are cut off by the end of the buffer is absent, not a panic.
+    let mut cut = config(0x108, &[(0x000d, 0x100, 0)], (1, 1));
+    cut.truncate(0x106);
+    assert_eq!(acs_state(&cut), Acs::Absent);
+}
+
+#[test]
+fn an_all_ones_extended_space_is_unreadable_and_all_zeros_is_absent() {
+    assert_eq!(acs_state(&[0xff; 4096]), Acs::Unreadable("extended space reads all ones"));
+    assert_eq!(acs_line(acs_state(&[0xff; 4096])), "ACS: unreadable (extended space reads all ones)");
+    assert_eq!(acs_state(&[0u8; 4096]), Acs::Absent);
+}
+
+/// Writes a config file with the ACS control bits `ctl` for each of `devs`.
+fn put_acs(dir: &Path, devs: &[&str], ctl: u16) {
+    for dev in devs {
+        put(dir, &format!("{dev}/config"), config(4096, &[(0x000d, 0x100, 0)], (0x7f, ctl)));
+    }
+}
+
+const ALL: [&str; 4] = ["0000:03:00.0", "0000:02:01.0", "0000:01:00.0", "0000:00:01.0"];
+
+fn summary_of(dir: &Path) -> (Produced, String) {
+    let out = link_chain(&FsReader::default(), dir, &gpu(), OS_PATH_SWITCH, "x").remove(0);
+    let last = text_of(&out.data).lines().last().unwrap_or_default().to_owned();
+    (out, last)
+}
+
+#[test]
+fn egress_control_or_forwarding_alone_is_not_a_redirect() {
+    for ctl in [0x20, 0x10] {
+        let dir = tree();
+        put_acs(dir.path(), &ALL, ctl);
+        let (out, last) = summary_of(dir.path());
+        assert_eq!(last, "p2p: no ACS redirect between the GPU and the root port");
+        assert_eq!(out.status, Status::Collected);
+        if ctl == 0x20 {
+            assert!(text_of(&out.data).contains("ctl EC\n"));
+        }
+    }
+}
+
+#[test]
+fn a_hop_with_a_missing_config_file_is_unknown_not_clear() {
+    let dir = tree();
+    put_acs(dir.path(), &ALL[1..], 0);
+    let (out, last) = summary_of(dir.path());
+    assert_eq!(last, "p2p: unknown on 0000:03:00.0 (unreadable)");
+    assert!(text_of(&out.data).contains("  ACS: unreadable (no config file)\n"));
+    // Nothing needs root, so the row is not truncated.
+    assert_eq!(out.status, Status::Collected);
+}
+
+#[test]
+fn a_denied_read_is_unknown_and_truncates() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tree();
+    put_acs(dir.path(), &ALL, 0);
+    let path = dir.path().join("0000:01:00.0/config");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Root reads it anyway; the denial is only observable as an ordinary user.
+    if std::fs::read(&path).is_err() {
+        let (out, last) = summary_of(dir.path());
+        assert_eq!(last, "p2p: unknown on 0000:01:00.0 (needs root)");
+        assert_eq!(out.status, Status::Truncated);
+    }
+}
+
+#[test]
+fn a_256_byte_read_is_not_truncated() {
+    let dir = tree();
+    put_acs(dir.path(), &ALL[1..], 0);
+    put(dir.path(), "0000:03:00.0/config", vec![0u8; 256]);
+    let (out, last) = summary_of(dir.path());
+    assert!(text_of(&out.data).contains("  ACS: not present (no extended space)\n"));
+    assert_eq!(last, "p2p: no ACS redirect between the GPU and the root port");
+    assert_eq!(out.status, Status::Collected);
+}
+
+#[test]
+fn a_mixed_chain_keeps_both_facts() {
+    let dir = tree();
+    put_acs(dir.path(), &ALL[..3], 0);
+    put_acs(dir.path(), &ALL[1..2], 0x04);
+    put(dir.path(), "0000:00:01.0/config", vec![0u8; 64]);
+    let (out, last) = summary_of(dir.path());
+    assert_eq!(last, "p2p: ACS redirect enabled on 0000:02:01.0; unknown on 0000:00:01.0 (needs root)");
+    assert_eq!(out.status, Status::Truncated);
+    assert_eq!(out.reason, "needs root or CAP_SYS_ADMIN");
+}
+
+#[test]
+fn an_all_ones_hop_is_unknown_in_the_summary() {
+    let dir = tree();
+    put_acs(dir.path(), &ALL[1..], 0);
+    put(dir.path(), "0000:03:00.0/config", vec![0xffu8; 4096]);
+    let (out, last) = summary_of(dir.path());
+    assert_eq!(last, "p2p: unknown on 0000:03:00.0 (unreadable)");
+    assert_eq!(out.status, Status::Collected);
+}
+
+#[test]
+fn the_link_chain_names_the_hops_that_redirect_peer_traffic() {
+    let dir = tree();
+    let plain = config(4096, &[(0x0001, 0x100, 0)], (0, 0));
+    let acs_off = config(4096, &[(0x000d, 0x100, 0)], (0x5f, 0x00));
+    let acs_on = config(4096, &[(0x000d, 0x100, 0)], (0x5f, 0x1d));
+    put(dir.path(), "0000:03:00.0/config", plain);
+    put(dir.path(), "0000:02:01.0/config", acs_on);
+    put(dir.path(), "0000:01:00.0/config", acs_off.clone());
+    put(dir.path(), "0000:00:01.0/config", acs_off);
+    let out = link_chain(&FsReader::default(), dir.path(), &gpu(), OS_PATH_SWITCH, "x");
+    let text = text_of(&out[0].data);
+    assert_eq!(out[0].status, Status::Collected);
+    assert!(text.contains("  ACS: not present\n"), "{text}");
+    assert!(text.contains("  ACS: cap SV TB RR CR UF DT, ctl SV RR CR UF\n"), "{text}");
+    assert!(text.contains("  ACS: cap SV TB RR CR UF DT, ctl none\n"), "{text}");
+    assert!(text.ends_with("p2p: ACS redirect enabled on 0000:02:01.0\n"), "{text}");
+}
+
+#[test]
+fn the_link_chain_without_redirect_says_so() {
+    let dir = tree();
+    for dev in ["0000:03:00.0", "0000:02:01.0", "0000:01:00.0", "0000:00:01.0"] {
+        put(dir.path(), &format!("{dev}/config"), config(4096, &[(0x0001, 0x100, 0)], (0, 0)));
+    }
+    let out = link_chain(&FsReader::default(), dir.path(), &gpu(), OS_PATH_SWITCH, "x");
+    let text = text_of(&out[0].data);
+    assert!(text.ends_with("p2p: no ACS redirect between the GPU and the root port\n"), "{text}");
+}
+
+#[test]
+fn the_link_chain_is_truncated_when_the_extended_space_is_unreadable() {
+    let dir = tree();
+    put(dir.path(), "0000:03:00.0/config", vec![0u8; 64]);
+    let out = link_chain(&FsReader::default(), dir.path(), &gpu(), OS_PATH_SWITCH, "x");
+    let text = text_of(&out[0].data);
+    assert_eq!(out[0].status, Status::Truncated);
+    assert_eq!(out[0].reason, "needs root or CAP_SYS_ADMIN");
+    assert!(text.contains("  ACS: needs root\n"), "{text}");
+    assert!(text.contains("p2p: unknown on 0000:03:00.0 (needs root), "), "{text}");
+    // The link lines are still there.
+    assert!(text.contains("0000:00:01.0 (root port)\n"));
 }

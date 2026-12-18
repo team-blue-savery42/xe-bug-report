@@ -68,7 +68,7 @@ default  root           system/bmc-fru.txt                           Field repla
 minimal  root           processes/4242/                              GPU device nodes, container context, libraries, runtime environment and thread wait states of a process (--pid).
 default  -              pci/lspci-nn.txt                             PCI devices with numeric ids.
 default  -              pci/lspci-tree.txt                           PCI topology as a tree.
-minimal  -              pci/0000-03-00.0/link-chain.txt              Link speed, width, error counters and power state of the GPU and every bridge above it.
+minimal  sys_admin      pci/0000-03-00.0/link-chain.txt              Link speed, width, error counters, power state and ACS of the GPU and every bridge above it.
 minimal  sys_admin      pci/0000-03-00.0/lspci-vvv-0000-03-00.0.txt  PCI capabilities, link state and errors of the GPU.
 default  sys_admin      pci/0000-03-00.0/lspci-vvv-0000-02-01.0.txt  PCI capabilities and link state of an upstream bridge.
 default  sys_admin      pci/0000-03-00.0/lspci-vvv-0000-01-00.0.txt  PCI capabilities and link state of an upstream bridge.
