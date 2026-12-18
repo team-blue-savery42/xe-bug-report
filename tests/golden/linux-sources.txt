@@ -8,6 +8,8 @@ default  -              system/cpuinfo                               Host CPU mo
 default  -              system/meminfo                               Host CPU, memory and interrupt layout.
 default  -              system/interrupts                            Host CPU, memory and interrupt layout.
 default  sys_admin      system/iomem                                 Host CPU, memory and interrupt layout.
+default  sys_admin      system/mtrr                                  Memory type ranges the firmware set up.
+default  -              system/pci-devices                           PCI devices, BARs and IRQs as the kernel lists them.
 minimal  -              system/clocks.txt                            Realtime, monotonic and boot clocks read together, suspends this boot and the local UTC offset.
 minimal  -              system/env.txt                               Environment variables that change GPU runtime behaviour.
 minimal  -              system/id.txt                                Which user, groups and capabilities the collection ran with.

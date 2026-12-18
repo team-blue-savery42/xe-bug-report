@@ -487,6 +487,8 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | default | - | `system/meminfo` | Host CPU, memory and interrupt layout. |
 | default | - | `system/interrupts` | Host CPU, memory and interrupt layout. |
 | default | sys_admin | `system/iomem` | Host CPU, memory and interrupt layout. |
+| default | sys_admin | `system/mtrr` | Memory type ranges the firmware set up. |
+| default | - | `system/pci-devices` | PCI devices, BARs and IRQs as the kernel lists them. |
 | minimal | - | `system/clocks.txt` | Realtime, monotonic and boot clocks read together, suspends this boot and the local UTC offset. |
 | minimal | - | `system/env.txt` | Environment variables that change GPU runtime behaviour. |
 | minimal | - | `system/id.txt` | Which user, groups and capabilities the collection ran with. |
@@ -977,6 +979,10 @@ Notes on the Linux table:
   so the compute runtime stops the batches it keeps on each engine; ended without its exit
   handlers, those batches fault when the kernel removes the address space. When a fill is still
   pending, the child skips the exit handlers, which could wait for the GPU.
+- `system/mtrr` and `system/pci-devices` are plain copies of the `/proc` files. `system/pci-devices`
+  needs no root. The kernel opens `/proc/mtrr` only with `sys_admin`, although the file is
+  world-readable, so a normal user gets `skipped` (`needs root or CAP_SYS_ADMIN`). A kernel that
+  uses PAT without MTRR does not provide `/proc/mtrr`; the row is then skipped as `not present`.
 - `system/iomem` needs `sys_admin`: without it the kernel prints every address as zero, so the
   file would say nothing. `system/cpuinfo` prints one block per kind of CPU with the processors
   that share it, not one per logical CPU. `system/env.txt` records where the diagnostic tools
