@@ -1026,8 +1026,9 @@ fn pci_sources(options: &SourceOptions) -> Vec<Source> {
                     move |reader| pcie::link_chain(reader, Path::new(PCI_DEVICES_DIR), &bdf, &os_path, &path)
                 },
                 Profile::Minimal,
-                "Link speed, width, error counters and power state of the GPU and every bridge above it.",
+                "Link speed, width, error counters, power state and ACS of the GPU and every bridge above it.",
             )
+            .gate(Gate::SysAdmin)
             .group(&device_group(device)),
         );
         let mut targets = vec![(device.bdf, Profile::Minimal)];

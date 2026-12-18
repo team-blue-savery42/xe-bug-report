@@ -547,7 +547,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | minimal | root | `processes/<pid>/` | GPU device nodes, container context, libraries, runtime environment and thread wait states of a process (--pid). |
 | default | - | `pci/lspci-nn.txt` | PCI devices with numeric ids. |
 | default | - | `pci/lspci-tree.txt` | PCI topology as a tree. |
-| minimal | - | `pci/<dev>/link-chain.txt` | Link speed, width, error counters and power state of the GPU and every bridge above it. |
+| minimal | sys_admin | `pci/<dev>/link-chain.txt` | Link speed, width, error counters, power state and ACS of the GPU and every bridge above it. |
 | minimal | sys_admin | `pci/<dev>/lspci-vvv-<dev>.txt` | PCI capabilities, link state and errors of the GPU. |
 | default | sys_admin | `pci/<dev>/lspci-vvv-<bridge>.txt` | PCI capabilities and link state of an upstream bridge. |
 | default | sys_admin | `pci/<dev>/lspci-xxxx.txt` | Raw PCI configuration space, including extended capabilities, without the serial number. |
@@ -738,6 +738,14 @@ Notes on the Linux table:
   root port), so the maximum shown is the lower of the two ports' maxima, and a link is marked only
   when it trained below that. A GPU can lower its link at idle, so a marked link needs a loaded
   sample before it is called a fault.
+  Each hop also gets an `ACS:` line (the Access Control Services capability and control bits, from
+  the extended configuration space) and the file ends with a `p2p:` line naming the hops that
+  redirect peer-to-peer traffic (request or completion redirect enabled; egress control shows in
+  the `ctl` bits but is not counted) and the hops whose state is unknown. Without `sys_admin` the
+  kernel stops the config read after the first 64 bytes, so the link lines are still complete and
+  only the ACS lines say `needs root`; that is why the row shows truncated for a normal user. A
+  hop whose extended space reads all ones (powered off) is `unreadable`, and a conventional PCI
+  device has no extended space.
 - `devices/<dev>/bars.txt` decodes the BARs the kernel assigned and which sizes a resizable BAR
   accepts (a BAR of 256 MiB on a GPU with more VRAM means resizable BAR or above-4G decoding is off).
   `devices/<dev>/iommu.txt` gives the IOMMU group, its translation type (for example `DMA-FQ`), its
