@@ -526,6 +526,8 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | minimal | root | `dumps/<dev>/` | Device coredumps and the i915 error state the driver captured after a hang or crash. |
 | default | root | `dumps/<dev>/pmt-crashlog*.txt` | Identity and state of each firmware crash log region. |
 | default | root | `dumps/<dev>/pmt-crashlog*.bin` | Raw firmware crash log regions of the platform telemetry interface. |
+| default | root | `dumps/<dev>/pmt-telem*.txt` | Guid, size and offset of each platform telemetry region. |
+| default | root | `dumps/<dev>/pmt-telem*.bin` | Raw telemetry regions of the platform telemetry interface; decode with the region's guid. |
 | minimal | root | `devices/<dev>/ras-counters.json` | Error counters of the device from the kernel's drm-ras interface. |
 | minimal | - | `system/platform-devices.txt` | Management engine firmware, flash partitions, telemetry regions and perf events. |
 | default | - | `system/power.txt` | Power supplies, platform profile, power limits, temperatures and CPU governor. |
@@ -701,11 +703,12 @@ Notes on the Linux table:
   than the real time (the index says so). With the kernel log unreadable the index lists the
   present dumps and says it cannot count the others. i915 logs no such line, so only its error
   state is collected.
-- `dumps/<dev>/pmt-crashlog*` are read through the platform telemetry driver (`intel_vsec`), not
-  the GPU driver, so they have a guard group of their own: a crash log read that does not return
-  skips only the crash logs, not the device's other rows. On an Arc Pro B70 with a 7.2.8 test
+- `dumps/<dev>/pmt-crashlog*` and `pmt-telem*` are read through the platform telemetry driver
+  (`intel_vsec`), not the GPU driver, so they have a guard group of their own: a region read that
+  does not return skips only these rows, not the device's other rows. On an Arc Pro B70 with a 7.2.8 test
   kernel, reading a crash log region oopsed in `intel_pmt_read` (stock 7.3.8 reads it); the `.txt`
-  part is read first.
+  part is read first. Each `.bin` is capped at 1 MiB. As a normal user the `.bin` rows are skipped
+  (`needs root`) and the `.txt` rows are skipped by the same gate.
 - `devices/<dev>/power.txt` is read before any other attribute of the device. Reading a frequency,
   an idle residency or a temperature can wake a runtime-suspended GPU, after which its power state
   would always read `active`; this file is the state the device was in.

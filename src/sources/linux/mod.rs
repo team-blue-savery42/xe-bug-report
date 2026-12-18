@@ -58,7 +58,7 @@ use crate::units::Bytes;
 
 use self::kmsg::{Boot, kernel_log};
 use self::pcie::{IOMMU_GROUPS_DIR, PCI_DEVICES_DIR};
-use self::pmt::{PMT_CLASS_DIR, PmtPart, pmt_crashlogs};
+use self::pmt::{PMT_CLASS_DIR, PmtKind, PmtPart, pmt_regions};
 use self::text::{split_words, upstream_bridges};
 
 /// Wall-clock limit of the user-mode tools (`clinfo`, `vainfo`, `vulkaninfo`, ...).
@@ -726,24 +726,48 @@ fn device_sources(options: &SourceOptions) -> Vec<Source> {
     for device in &options.devices {
         let dir_rel = format!("dumps/{}/", device.bdf.dir_name());
         let group = format!("{}:pmt", device_group(device));
-        for (suffix, part, why) in [
-            (".txt", PmtPart::Info, "Identity and state of each firmware crash log region."),
-            (".bin", PmtPart::Binary, "Raw firmware crash log regions of the platform telemetry interface."),
+        for (kind, glob, rows) in [
+            (
+                PmtKind::Crashlog,
+                "crashlog",
+                [
+                    (".txt", PmtPart::Info, "Identity and state of each firmware crash log region."),
+                    (
+                        ".bin",
+                        PmtPart::Binary,
+                        "Raw firmware crash log regions of the platform telemetry interface.",
+                    ),
+                ],
+            ),
+            (
+                PmtKind::Telemetry,
+                "telem",
+                [
+                    (".txt", PmtPart::Info, "Guid, size and offset of each platform telemetry region."),
+                    (
+                        ".bin",
+                        PmtPart::Binary,
+                        "Raw telemetry regions of the platform telemetry interface; decode with the region's guid.",
+                    ),
+                ],
+            ),
         ] {
-            let (dir, os_path) = (dir_rel.clone(), device.os_path.clone());
-            let mut source = builtin(
-                &format!("{dir_rel}pmt-crashlog*{suffix}"),
-                move |reader| pmt_crashlogs(reader, Path::new(PMT_CLASS_DIR), &dir, &os_path, part),
-                Profile::Default,
-                why,
-            )
-            .gate(Gate::Root)
-            .touches(Touch::Driver(device.bdf))
-            .group(&group);
-            if part == PmtPart::Binary {
-                source = source.binary();
+            for (suffix, part, why) in rows {
+                let (dir, os_path) = (dir_rel.clone(), device.os_path.clone());
+                let mut source = builtin(
+                    &format!("{dir_rel}pmt-{glob}*{suffix}"),
+                    move |reader| pmt_regions(reader, Path::new(PMT_CLASS_DIR), &dir, &os_path, kind, part),
+                    Profile::Default,
+                    why,
+                )
+                .gate(Gate::Root)
+                .touches(Touch::Driver(device.bdf))
+                .group(&group);
+                if part == PmtPart::Binary {
+                    source = source.binary();
+                }
+                out.push(source);
             }
-            out.push(source);
         }
     }
     for device in &options.devices {
