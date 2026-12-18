@@ -182,6 +182,33 @@ pub fn any_mei_node_accessible() -> bool {
     nodes.peek().is_none() || nodes.any(|e| can_read_write(&e.path()))
 }
 
+/// The device nodes of the in-band IPMI interface (`ipmi_devintf` and the older `ipmidev` names).
+const IPMI_NODES: [&str; 3] = ["/dev/ipmi0", "/dev/ipmi/0", "/dev/ipmidev/0"];
+
+/// Whether one of `nodes` exists and `usable` says this process can open it.
+fn ipmi_node_usable(nodes: &[&str], usable: impl Fn(&Path) -> bool) -> bool {
+    nodes.iter().map(Path::new).any(|node| node.exists() && usable(node))
+}
+
+/// Whether no node of `nodes` exists.
+fn ipmi_node_missing(nodes: &[&str]) -> bool {
+    !nodes.iter().any(|node| Path::new(node).exists())
+}
+
+/// Whether this process can open an IPMI device node, as `ipmitool` must (the node is `0600` root).
+pub fn ipmi_device_usable() -> bool {
+    ipmi_node_usable(&IPMI_NODES, can_read_write)
+}
+
+/// Why the controller rows cannot run when [`ipmi_device_usable`] is false: `Some` when the kernel
+/// exposes no node at all, `None` when one exists but is closed to this user.
+pub fn ipmi_missing_reason() -> Option<&'static str> {
+    ipmi_node_missing(&IPMI_NODES).then_some(NO_IPMI_DEVICE_REASON)
+}
+
+/// Why the controller rows are skipped on a host without an IPMI device node.
+pub const NO_IPMI_DEVICE_REASON: &str = "no IPMI device (load ipmi_si and ipmi_devintf)";
+
 /// The `.txt` of one-line `label: value` probes, one per file.
 pub fn probe_builtin(reader: &dyn Reader, rel_path: &str, probes: &[Probe]) -> Vec<Produced> {
     let mut text = String::new();
@@ -308,6 +335,7 @@ const ENV_TOOLS: &[&str] = &[
     "intel_gpu_top",
     "iclg",
     "igsc",
+    "ipmitool",
     "trace-cmd",
     "unitrace",
     "lspci",

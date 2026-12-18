@@ -181,6 +181,8 @@ pub struct Tools {
     pub wsl: bool,
     /// Firmware crash log extraction.
     pub iclg: bool,
+    /// The baseboard management controller client, for its event log, sensors and FRU data.
+    pub ipmitool: bool,
     pub vulkaninfo: bool,
     pub eglinfo: bool,
     pub sycl_ls: bool,
@@ -228,6 +230,7 @@ impl Tools {
             selinux: selinux_active(),
             wsl: wsl_guest(),
             iclg: present("iclg"),
+            ipmitool: present("ipmitool"),
             vulkaninfo: present("vulkaninfo"),
             eglinfo: present("eglinfo"),
             sycl_ls: present("sycl-ls"),

@@ -41,6 +41,7 @@ const DEBIAN: Tools = Tools {
     selinux: false,
     wsl: false,
     iclg: false,
+    ipmitool: false,
     vulkaninfo: false,
     eglinfo: false,
     sycl_ls: false,
@@ -62,6 +63,7 @@ const ALL_TOOLS: Tools = Tools {
     selinux: true,
     wsl: true,
     iclg: true,
+    ipmitool: true,
     vulkaninfo: true,
     eglinfo: true,
     sycl_ls: true,
@@ -510,6 +512,41 @@ fn the_crash_log_source_exists_only_where_iclg_does() {
         assert!(at("xpu-smi/raslog/") < at("xpu-smi/0000-03-00.0/crashlog/"));
         assert!(at("xpu-smi/0000-03-00.0/crashlog/") < at("xpu-smi/0000-03-00.0/samples.csv"));
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_bmc_rows_exist_only_where_ipmitool_does() {
+    let o = options(Profile::Full, 5);
+    let bmc = ["info", "clock", "sel", "sensors", "fru"].map(|n| format!("system/bmc-{n}.txt"));
+    let without = sources_with(&o, &DEBIAN);
+    assert!(bmc.iter().all(|p| !has(&without, p)));
+    let with = sources_with(&o, &ALL_TOOLS);
+    let argv = |p: &str| match &find(&with, p).spec {
+        Spec::Command { argv } => argv.join(" "),
+        other => panic!("not a command: {other:?}"),
+    };
+    assert_eq!(argv("system/bmc-info.txt"), "ipmitool mc info");
+    assert_eq!(argv("system/bmc-clock.txt"), "ipmitool sel time get");
+    assert_eq!(argv("system/bmc-sel.txt"), "ipmitool sel elist");
+    assert_eq!(argv("system/bmc-sensors.txt"), "ipmitool sdr elist");
+    assert_eq!(argv("system/bmc-fru.txt"), "ipmitool fru print");
+    let seconds = [20, 10, 120, 60, 60];
+    for (path, seconds) in bmc.iter().zip(seconds) {
+        let source = find(&with, path);
+        assert_eq!(source.gate, Gate::Root, "{path}");
+        assert_eq!(source.profile, Profile::Default, "{path}");
+        assert_eq!(source.group, "bmc", "{path}");
+        assert_eq!(source.touch, Touch::None, "{path}");
+        assert_eq!(source.timeout, Duration::from_secs(seconds), "{path}");
+        assert!(source.available.is_some(), "{path}");
+        assert!(source.unavailable_reason.is_some(), "{path}");
+        assert_eq!(source.denied_marker.as_deref(), Some("Could not open device"), "{path}");
+    }
+    let sel = find(&with, "system/bmc-sel.txt");
+    assert_eq!(sel.max_bytes, Bytes::mib(1));
+    assert_eq!(sel.keep, Keep::Tail);
+    assert!(find(&with, "system/bmc-info.txt").max_bytes != Bytes::mib(1));
 }
 
 #[test]

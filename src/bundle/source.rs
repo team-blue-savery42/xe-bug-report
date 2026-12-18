@@ -370,6 +370,9 @@ pub struct Source {
     pub no_device_marker: Vec<String>,
     /// false -> Skipped with gate. A plain probe: it runs before the checkpoint.
     pub available: Option<fn() -> bool>,
+    /// Consulted when `available` is false: `Some` is a skip reason that is not a privilege, `None`
+    /// denies with the gate.
+    pub unavailable_reason: Option<fn() -> Option<&'static str>>,
     /// One line for `--list`.
     pub why: &'static str,
 }
@@ -394,6 +397,7 @@ impl Source {
             unsupported_marker: Vec::new(),
             no_device_marker: Vec::new(),
             available: None,
+            unavailable_reason: None,
             why,
         }
     }
@@ -506,6 +510,12 @@ impl Source {
     /// `f()` false -> Skipped with the gate.
     pub fn available(mut self, f: fn() -> bool) -> Self {
         self.available = Some(f);
+        self
+    }
+    /// Names, when `available` is false, a reason that is not a missing privilege.
+    #[must_use]
+    pub fn unavailable_reason(mut self, f: fn() -> Option<&'static str>) -> Self {
+        self.unavailable_reason = Some(f);
         self
     }
 }

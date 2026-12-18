@@ -395,3 +395,22 @@ fn the_clocks_give_the_time_suspended() {
     }
     assert!(clocks_text(&clocks, None).contains("suspends this boot: unknown\n"));
 }
+
+#[test]
+fn an_ipmi_node_counts_only_when_it_exists_and_can_be_opened() {
+    let tmp = tempfile::tempdir().unwrap();
+    let missing = tmp.path().join("ipmi0");
+    let present = tmp.path().join("ipmi1");
+    std::fs::write(&present, "").unwrap();
+    let missing = missing.to_str().unwrap();
+    let present = present.to_str().unwrap();
+
+    // No node at all: nothing is usable and the reason is the missing device.
+    assert!(!ipmi_node_usable(&[missing], |_| true));
+    assert!(ipmi_node_missing(&[missing]));
+    // A node this user cannot open is not usable, but it is not missing either.
+    assert!(!ipmi_node_usable(&[missing, present], |_| false));
+    assert!(!ipmi_node_missing(&[missing, present]));
+    // A node that exists and opens.
+    assert!(ipmi_node_usable(&[missing, present], |_| true));
+}
