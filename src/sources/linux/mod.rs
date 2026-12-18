@@ -24,6 +24,7 @@ pub mod identity;
 pub mod igsc;
 pub mod kmsg;
 pub mod liveness;
+pub mod numa;
 pub mod origin;
 pub mod packages;
 pub mod pci_config;
@@ -48,7 +49,7 @@ pub mod wsl;
 #[cfg(test)]
 mod testkit;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -386,6 +387,44 @@ fn system_sources(tools: &Tools) -> Vec<Source> {
 }
 
 /// The sources that exist only on some hosts: the SELinux denials and the WSL GPU path.
+/// The NUMA, huge page and IOMMU settings; they name each selected GPU, so they need the options.
+fn placement_sources(options: &SourceOptions) -> Vec<Source> {
+    let places: Vec<numa::GpuPlace> = options
+        .devices
+        .iter()
+        .map(|d| numa::GpuPlace { dir_name: d.bdf.dir_name(), os_path: PathBuf::from(&d.os_path) })
+        .collect();
+    let dirs: Vec<String> = places.iter().map(|p| p.dir_name.clone()).collect();
+    vec![
+        builtin(
+            "system/numa.txt",
+            move |reader| {
+                let roots = numa::NumaRoots {
+                    nodes: Path::new(numa::NODE_DIR),
+                    mm: Path::new(numa::MM_DIR),
+                    balancing: Path::new(numa::NUMA_BALANCING),
+                };
+                numa::numa_report(reader, &roots, &places, "system/numa.txt")
+            },
+            Profile::Minimal,
+            "NUMA nodes, huge pages and the NUMA placement of each GPU.",
+        ),
+        builtin(
+            "system/iommu.txt",
+            move |reader| {
+                let roots = numa::IommuRoots {
+                    units: Path::new(pcie::IOMMU_CLASS_DIR),
+                    groups: Path::new(IOMMU_GROUPS_DIR),
+                    cmdline: Path::new(numa::CMDLINE),
+                };
+                numa::iommu_report(reader, &roots, &dirs, "system/iommu.txt")
+            },
+            Profile::Minimal,
+            "IOMMU units, boot options and group types of the host.",
+        ),
+    ]
+}
+
 fn host_feature_sources(tools: &Tools) -> Vec<Source> {
     let mut out = Vec::new();
     // Only where SELinux is active: elsewhere there are no AVC denials to look for.
@@ -1350,6 +1389,7 @@ pub(crate) fn kmsg_during_row(
 /// only lists DRM clients from the software file list of `drm_debugfs.c` (`drm_clients_info`).
 pub fn table(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
     let mut all = system_sources(tools);
+    all.extend(placement_sources(options));
     all.extend(kernel_sources(options));
     all.extend(device_sources(options));
     all.extend(late_host_sources(options, tools));
