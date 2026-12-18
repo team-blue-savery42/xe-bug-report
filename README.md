@@ -501,6 +501,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | minimal | - | `system/wsl.txt` | The WSL GPU path: /dev/dxg and the Windows driver package's Linux libraries. |
 | minimal | - | `system/dev-dri.txt` | Ownership and permissions of the GPU device nodes. |
 | minimal | - | `system/dmi.txt` | Platform vendor, model and BIOS version. |
+| default | root | `system/smbios.txt` | BIOS, board, PCI slot, memory module and IPMI data from the SMBIOS table, without serial numbers. |
 | minimal | root | `system/dmi-serials/` | Platform serial numbers and UUID; omitted while redacting. |
 | minimal | - | `system/ldconfig.txt` | Which GPU runtime libraries the loader can find. |
 | minimal | - | `system/gpu-runtime.txt` | Exact compute runtime versions: ocloc and the files the GPU runtime libraries resolve to. |
@@ -660,6 +661,15 @@ Notes on the Linux table:
   it), each with the GPU and the UTC date. The line also appears in `results.txt`. If the driver load
   search cannot run (too little time left, or `journalctl` has no pattern support), the file says so
   and the other kinds are unaffected.
+- `system/smbios.txt` needs `root`: the kernel's copy of the SMBIOS table is readable by root only, so a
+  normal user gets the row skipped with `needs root`. The tool decodes the table itself (no `dmidecode`):
+  BIOS, system, baseboard, chassis, processors, PCI slots with the slot's own width and PCI address (a
+  link that trained narrow in a narrowly wired slot is not a fault), memory arrays and modules (an empty
+  slot is `Size: none`), and the IPMI interface; other types are listed by number. Serial numbers, asset
+  tags and the UUID are never read from it. The file ends with the installed memory and MemTotal. A
+  module whose size the table says is unknown is not counted: the sum is followed by `(K modules of
+  unknown size)` and the module's own block says `Size: unknown`. A table over the 1 MiB read cap is
+  cut, and the file says so in its last line.
 - `system/dmi-serials/` is an identifying source: it holds platform serial numbers and is skipped
   while redacting; use `--no-redact` to collect it.
 - `xpu-smi/<dev>/discovery.json` needs `root`: without it `xpu-smi` cannot read the DMI tables and
