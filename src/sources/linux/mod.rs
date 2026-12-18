@@ -1224,6 +1224,15 @@ fn tool_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
         .touches(Touch::AllGpus)
         .group(level_zero::GROUP),
     );
+    out.push(
+        builtin(
+            "tools/oneapi-logs.txt",
+            |_| usermode::oneapi_logs(&usermode::UserDirs::from_environment(), "tools/oneapi-logs.txt"),
+            Profile::Default,
+            "The oneAPI loader logs of the invoking user, listed by name, size and time, not copied.",
+        )
+        .group(USER_FILES_GROUP),
+    );
     if tools.vulkaninfo {
         out.push(tool_source(
             "tools/vulkaninfo.txt",

@@ -574,6 +574,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | default | device_access | `tools/level-zero.txt` | Level Zero drivers, devices, IP versions and Sysman state; the loader's driver search log. |
 | default | device_access | `tools/level-zero-metrics.txt` | Level Zero metric groups, and whether a metric streamer and a query pool open; the runtime's metrics log. |
 | default | device_access | `tools/opencl-build.txt` | Whether each GPU's OpenCL driver builds a small kernel from source: build log, time and binary size. |
+| default | - | `tools/oneapi-logs.txt` | The oneAPI loader logs of the invoking user, listed by name, size and time, not copied. |
 | default | device_access | `tools/level-zero-build.txt` | Whether the graphics compiler builds a small kernel for each device: build log, time and native binary size. |
 | default | device_access | `tools/vulkaninfo.txt` | Vulkan loader, drivers and devices. |
 | default | device_access | `tools/eglinfo.txt` | EGL and OpenGL renderer and driver version per platform. |
@@ -868,6 +869,11 @@ Notes on the Linux table:
   directory is written as `~`). It reads the home and working directories, which can sit on a
   network file system, so it runs in a guard group of its own, and only regular files are read (a
   FIFO, or a link to some other file, is reported as not a regular file).
+- `tools/oneapi-logs.txt` lists the regular files of `~/.oneapi_logs` (the loader's log directory) by
+  name, size and UTC modification time, up to 200 names. Contents are not copied; attach the files
+  you want to share with `--attach`. It is in the same guard group as `system/umd-config.txt`, needs
+  no root and is not gated: a normal user gets the listing of their own home directory (and under
+  `sudo`, whatever `HOME` the shell passed on).
 - `tools/clinfo-limits.txt` records, per OpenCL platform and device, `CL_PLATFORM_NAME`,
   `CL_DEVICE_NAME`, `CL_DEVICE_MAX_MEM_ALLOC_SIZE` (the largest single buffer the runtime allows,
   often the first suspect when a large allocation fails) and `CL_DEVICE_GLOBAL_MEM_SIZE`, from

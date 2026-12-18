@@ -242,3 +242,42 @@ fn only_regular_files_are_read_for_the_overrides() {
         assert!(text.contains("== ~/.drirc == (not a regular file)"), "{text}");
     }
 }
+
+#[test]
+fn oneapi_logs_list_regular_files_without_reading_them() {
+    let dir = PrivateTempDir::create("oneapi").unwrap();
+    let home = dir.path().join("home/someone");
+    put(&home, ".oneapi_logs/ze.log", "0123456789");
+    put(&home, ".oneapi_logs/sub/inner.log", "x");
+    std::os::unix::fs::symlink("/etc/hostname", home.join(".oneapi_logs/link.log")).unwrap();
+    let dirs = UserDirs { home: Some(home), ..UserDirs::default() };
+    let text = text_of(&oneapi_logs(&dirs, "tools/oneapi-logs.txt")[0].data);
+    assert!(text.starts_with("~/.oneapi_logs:\n"), "{text}");
+    assert!(text.contains("ze.log 10 bytes, modified 20"), "{text}");
+    assert!(!text.contains("inner.log") && !text.contains("sub") && !text.contains("link.log"), "{text}");
+    assert!(!text.contains("0123456789") && !text.contains("someone"), "{text}");
+}
+
+#[test]
+fn oneapi_logs_names_stay_on_one_line_and_the_listing_is_bounded() {
+    let dir = PrivateTempDir::create("oneapi-many").unwrap();
+    let home = dir.path().to_path_buf();
+    put(&home, ".oneapi_logs/a\nb.log", "");
+    for n in 0..ONEAPI_LOGS_MAX {
+        put(&home, &format!(".oneapi_logs/f{n:04}.log"), "");
+    }
+    let dirs = UserDirs { home: Some(home), ..UserDirs::default() };
+    let text = text_of(&oneapi_logs(&dirs, "x")[0].data);
+    assert!(text.contains("a\\nb.log 0 bytes"), "{text}");
+    assert_eq!(text.lines().count(), 1 + ONEAPI_LOGS_MAX + 1, "{text}");
+    assert!(text.ends_with("... and 1 more\n"), "{text}");
+}
+
+#[test]
+fn oneapi_logs_report_a_missing_directory_and_a_missing_home() {
+    let dir = PrivateTempDir::create("oneapi-none").unwrap();
+    let dirs = UserDirs { home: Some(dir.path().to_path_buf()), ..UserDirs::default() };
+    assert_eq!(text_of(&oneapi_logs(&dirs, "x")[0].data), "~/.oneapi_logs: (absent)\n");
+    let text = text_of(&oneapi_logs(&UserDirs::default(), "x")[0].data);
+    assert_eq!(text, "(HOME is not set)\n");
+}

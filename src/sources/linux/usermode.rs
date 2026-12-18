@@ -329,6 +329,48 @@ fn cache_block(path: &Path, home: Option<&Path>) -> String {
     text
 }
 
+/// The oneAPI log directory of the invoking user, relative to the home directory.
+const ONEAPI_LOGS_DIR: &str = ".oneapi_logs";
+/// Most log files listed.
+const ONEAPI_LOGS_MAX: usize = 200;
+
+/// The names, sizes and modification times of the regular files in `~/.oneapi_logs`; contents are
+/// never read, `--attach` takes the files themselves.
+///
+/// A name is escaped so that one entry stays on one line.
+#[must_use]
+pub fn oneapi_logs(dirs: &UserDirs, rel_path: &str) -> Vec<Produced> {
+    let Some(home) = dirs.home.as_deref() else {
+        return vec![collected(rel_path, "(HOME is not set)\n".to_owned(), "")];
+    };
+    let dir = home.join(ONEAPI_LOGS_DIR);
+    let mut text = format!("~/{ONEAPI_LOGS_DIR}:");
+    if fs::metadata(&dir).is_err() {
+        text.push_str(" (absent)\n");
+        return vec![collected(rel_path, text, "")];
+    }
+    text.push('\n');
+    // Only regular files: a link could name a file outside the directory, and sizes of devices mean nothing.
+    let files: Vec<(String, u64, String)> = list_names(&dir)
+        .into_iter()
+        .filter_map(|name| {
+            let meta = fs::symlink_metadata(dir.join(&name)).ok().filter(|m| m.file_type().is_file())?;
+            let modified = meta.modified().map_or_else(|_| "unknown".to_owned(), utc_iso8601);
+            Some((name.escape_debug().to_string(), meta.len(), modified))
+        })
+        .collect();
+    if files.is_empty() {
+        text.push_str("(no regular files)\n");
+    }
+    for (name, size, modified) in files.iter().take(ONEAPI_LOGS_MAX) {
+        let _ = writeln!(text, "{name} {size} bytes, modified {modified}");
+    }
+    if files.len() > ONEAPI_LOGS_MAX {
+        let _ = writeln!(text, "... and {} more", files.len() - ONEAPI_LOGS_MAX);
+    }
+    vec![collected(rel_path, text, "")]
+}
+
 /// Driver configuration overrides and cache state: `/etc/drirc` and `~/.drirc`, the stock driconf
 /// files by name and size, `igdrcl.config` of the current directory, and the compiler and shader
 /// caches. Stale caches and forgotten overrides cause bugs that vanish when cleared.
