@@ -74,6 +74,13 @@ const USER_FILES_GROUP: &str = "user-files";
 const CLIENTS_GROUP: &str = "drm-clients";
 /// The guard group of the GPU firmware tool, which talks to the GPU's management engine.
 const IGSC_GROUP: &str = "igsc";
+/// The guard group of the baseboard management controller commands: a controller that does not
+/// answer must not stall the host sources.
+const BMC_GROUP: &str = "bmc";
+/// What `ipmitool` prints when it cannot open the node, as a backstop for the access check.
+const IPMI_OPEN_FAILURE: &str = "Could not open device";
+/// Size cap of the controller's event log; the newest entries are kept.
+const BMC_SEL_MAX: Bytes = Bytes::mib(1);
 /// The guard group of the Level Zero liveness probe.
 const PROBE_GROUP: &str = "probe";
 /// Time a `--pid` source gets: up to a few hundred small reads of the process's `/proc` files.
@@ -878,7 +885,60 @@ fn late_host_sources(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
             .group(IGSC_GROUP),
         );
     }
+    if tools.ipmitool {
+        out.extend(bmc_sources());
+    }
     out
+}
+
+/// The baseboard management controller rows, read in band through the kernel's IPMI interface.
+///
+/// A controller that does not answer stalls only its own guard group. The event log dates are in
+/// the controller's local time, so the clock row is what relates them to the host's.
+fn bmc_sources() -> Vec<Source> {
+    let row = |rel_path: &str, argv: &[&str], timeout: u64, why: &'static str| {
+        Source::command(rel_path, argv, Profile::Default, why)
+            .gate(Gate::Root)
+            .available(system::ipmi_device_usable)
+            .unavailable_reason(system::ipmi_missing_reason)
+            .denied_marker(IPMI_OPEN_FAILURE)
+            .timeout(Duration::from_secs(timeout))
+            .group(BMC_GROUP)
+    };
+    vec![
+        row(
+            "system/bmc-info.txt",
+            &["ipmitool", "mc", "info"],
+            20,
+            "Firmware version and capabilities of the baseboard management controller.",
+        ),
+        row(
+            "system/bmc-clock.txt",
+            &["ipmitool", "sel", "time", "get"],
+            10,
+            "The controller's clock, to relate its event log dates to the host's.",
+        ),
+        row(
+            "system/bmc-sel.txt",
+            &["ipmitool", "sel", "elist"],
+            120,
+            "System event log of the baseboard management controller; --since does not filter it.",
+        )
+        .cap(BMC_SEL_MAX)
+        .tail(),
+        row(
+            "system/bmc-sensors.txt",
+            &["ipmitool", "sdr", "elist"],
+            60,
+            "Temperature, power and fan sensors of the baseboard management controller.",
+        ),
+        row(
+            "system/bmc-fru.txt",
+            &["ipmitool", "fru", "print"],
+            60,
+            "Field replaceable unit inventory (serial numbers, asset and service tags, Extra fields and GUIDs are redacted).",
+        ),
+    ]
 }
 
 /// The `--pid` sources: one directory per process, read through a guard group of its own (its

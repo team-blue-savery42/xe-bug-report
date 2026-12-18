@@ -80,6 +80,7 @@ Linux:
 |---|---|---|
 | `xpu-smi` | [Intel XPU Manager](https://github.com/intel/xpumanager) | `xpu-smi/` |
 | `iclg` | [Intel Crash Log](https://github.com/intel/crashlog) | `xpu-smi/<dev>/crashlog/` |
+| `ipmitool` | [ipmitool](https://github.com/ipmitool/ipmitool) | `system/bmc-*.txt` |
 | `lspci` | pciutils | `pci/` |
 | `journalctl` | systemd | the kernel log (`kernel/kmsg*.txt`) |
 | `coredumpctl` | systemd | `tools/coredumpctl.txt`, `tools/coredump-*.txt` |
@@ -536,6 +537,11 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | default | - | `system/display-session.txt` | Login sessions (type, desktop, seat, state) and the process that holds DRM master on each GPU. |
 | default | - | `system/gpu-activity.txt` | Two readings 2 s apart: each GT's frequency, idle residency and throttle reasons, and each client's engine use. |
 | default | root | `system/igsc.txt` | GSC firmware, firmware data and option ROM versions of each discrete GPU. |
+| default | root | `system/bmc-info.txt` | Firmware version and capabilities of the baseboard management controller. |
+| default | root | `system/bmc-clock.txt` | The controller's clock, to relate its event log dates to the host's. |
+| default | root | `system/bmc-sel.txt` | System event log of the baseboard management controller; --since does not filter it. |
+| default | root | `system/bmc-sensors.txt` | Temperature, power and fan sensors of the baseboard management controller. |
+| default | root | `system/bmc-fru.txt` | Field replaceable unit inventory (serial numbers, asset and service tags, Extra fields and GUIDs are redacted). |
 | minimal | root | `processes/<pid>/` | GPU device nodes, container context, libraries, runtime environment and thread wait states of a process (--pid). |
 | default | - | `pci/lspci-nn.txt` | PCI devices with numeric ids. |
 | default | - | `pci/lspci-tree.txt` | PCI topology as a tree. |
@@ -608,7 +614,8 @@ Notes on the Linux table:
 - `packages/apt-origin.txt` exists only where `dpkg-query` and `apt-cache` are installed,
   `packages/dnf-origin.txt` only where `dnf` is and `packages/pacman-origin.txt` only where `pacman`
   is.
-- `system/igsc.txt` exists only where `igsc` is installed.
+- `system/igsc.txt` exists only where `igsc` is installed, and the `system/bmc-*.txt` rows only where
+  `ipmitool` is.
 - `system/selinux-denials.txt` exists only where SELinux is active, and `system/wsl.txt` only in a
   WSL 2 guest (`/dev/dxg` or `/usr/lib/wsl` present).
 - `xpu-smi/<dev>/crashlog/` exists only where `iclg` is installed.
@@ -784,6 +791,20 @@ Notes on the Linux table:
   updated. `igsc` opens the GPU's management engine interface (`/dev/mei*`), which only root can
   open on most systems; the row is then skipped with `needs root`. An integrated GPU or an image the
   device does not have gives a non-zero exit, recorded as it is.
+- `system/bmc-info.txt`, `bmc-clock.txt`, `bmc-sel.txt`, `bmc-sensors.txt` and `bmc-fru.txt` run
+  `ipmitool mc info`, `sel time get`, `sel elist`, `sdr elist` and `fru print` against the
+  baseboard management controller through the kernel's IPMI interface (in band; nothing is
+  changed). They need root and a device node (`/dev/ipmi0`, `/dev/ipmi/0` or `/dev/ipmidev/0`,
+  mode 0600 root). A host without any node (load `ipmi_si` and `ipmi_devintf`) gets `skipped`,
+  "no IPMI device", whoever runs the tool; where a node exists, a normal user gets `skipped`,
+  `needs root`. The commands share one guard group of their
+  own, so a controller that does not answer cannot stall the other sources. The event log dates are
+  the controller's local time; `bmc-clock.txt` gives its clock to compare with the host's. The
+  event log is kept to its newest 1 MiB, and `--since` does not filter it. In `bmc-fru.txt` the
+  values of the `Serial` and `Serial Number` lines, the `Asset Tag` and `Service Tag` lines and the
+  `Board Extra`, `Chassis Extra` and `Product Extra` lines (vendor fields that often hold serial
+  numbers or MAC addresses) become `<serial>`, and a GUID written as 32 hex digits, undashed or in
+  space-separated groups, becomes `<uuid>`.
 - `system/wsl.txt` (WSL 2 guests): whether `/dev/dxg` exists, the files in `/usr/lib/wsl/lib`, and
   for each folder of the mounted Windows driver store (`/usr/lib/wsl/drivers`) its `DriverVer` (from
   the `.inf`) and the Linux libraries, ICD and JSON files it ships. In WSL the GPU is not a PCI
@@ -1162,7 +1183,7 @@ and the manifest `gate` entry use these five names:
 |---|---|---|
 | `kernel_log` | root, CAP_SYSLOG, membership of the 'adm' or 'systemd-journal' group, or sysctl kernel.dmesg_restrict=0 | `kernel/kmsg.txt`, `kernel/kmsg-prev-boot.txt`, `kernel/gpu-history.txt`, `system/syslog` |
 | `device_access` | membership of the 'render' group, or root | the `xpu-smi` queries, `clinfo`, `vainfo`, `vpl-inspect`, `vulkaninfo`, `eglinfo`, `sycl-ls`, `intel_gpu_top`, the Level Zero enumeration (`tools/level-zero.txt`), the Level Zero metrics check (`tools/level-zero-metrics.txt`), the compile checks (`tools/level-zero-build.txt`, `tools/opencl-build.txt`), the `--probe` fill |
-| `root` | root | debugfs, coredumps, the i915 error state, firmware crash logs, the `igsc` firmware versions, the SELinux audit log, the `--trace` recording, `drm-ras` counters, owner-only sysfs attributes, most `xe` module parameters, the `drm.debug` mask, DMI serial numbers, `iclg` crash logs, the management controller files (`xpu-smi/<dev>/amc-*/`), the detailed `xpu-smi discovery` (DMI tables), other users' DRM clients, and the descriptors, environment, libraries and wait channels of another user's `--pid` process (the process's own user can read them too) |
+| `root` | root | debugfs, coredumps, the i915 error state, firmware crash logs, the `igsc` firmware versions, the SELinux audit log, the `--trace` recording, `drm-ras` counters, owner-only sysfs attributes, most `xe` module parameters, the `drm.debug` mask, DMI serial numbers, `iclg` crash logs, the management controller files (`xpu-smi/<dev>/amc-*/`), the `ipmitool` baseboard management controller rows, the detailed `xpu-smi discovery` (DMI tables), other users' DRM clients, and the descriptors, environment, libraries and wait channels of another user's `--pid` process (the process's own user can read them too) |
 | `sys_admin` | root or CAP_SYS_ADMIN | PCI configuration space beyond the first 64 bytes: `lspci -vvv` link and AER detail, `lspci -xxxx`; `/proc/iomem` addresses |
 | `elevated` | an elevated (Administrator) prompt | Windows: `dumps/listings.txt`, `dumps/wer-kernel-reports.txt`, `system/power-requests.txt`, `system/bcdedit.txt`, the `--trace` recording |
 
@@ -1183,7 +1204,7 @@ a JSON source has these replaced:
 
 | Token | Replaces | Manifest rule |
 |---|---|---|
-| `<serial>`, `<uuid>` | serial numbers and UUIDs | `serials` |
+| `<serial>`, `<uuid>` | serial numbers, asset and service tags, the `Extra` fields of FRU listings, UUIDs and GUIDs | `serials` |
 | `<host>` | the names of this machine, short and fully qualified | `hostname` |
 | `<user>` | the invoking and login user names, including home directory components | `users` |
 | `<ipv4>`, `<ipv6>`, `<mac>` | IP and MAC addresses | `addresses` |

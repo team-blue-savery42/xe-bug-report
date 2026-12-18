@@ -233,6 +233,7 @@ fn redact_user_paths(text: &[u8]) -> Option<Vec<u8>> {
 
 const UUID_LENGTH: usize = 36;
 const DEVICE_SERIAL_GROUPS: usize = 8;
+const GUID_DIGITS: usize = 32;
 
 /// A range of the text to replace and the token that replaces it.
 struct Replacement {
@@ -374,7 +375,46 @@ fn device_serial_after(text: &[u8], pos: usize) -> Option<Replacement> {
     Some(Replacement { begin, end, token: TOKEN_SERIAL })
 }
 
-/// Finds the value to hide for a serial or UUID key starting at `i`, an `s`, `S`, `u` or `U`.
+/// The keys whose whole value identifies a machine, as the words of the key: asset and service
+/// tags, and the vendor-defined `Extra` fields of an ipmitool FRU listing, which routinely carry
+/// serial numbers or MAC addresses.
+const TAG_KEYS: &[&[&[u8]]] = &[
+    &[b"asset", b"tag"],
+    &[b"service", b"tag"],
+    &[b"board", b"extra"],
+    &[b"chassis", b"extra"],
+    &[b"product", b"extra"],
+];
+
+/// The end of the key made of `words` at `i`, with at most one space or underscore between words.
+fn after_key_words(text: &[u8], i: usize, words: &[&[u8]]) -> Option<usize> {
+    let mut pos = i;
+    for (k, word) in words.iter().enumerate() {
+        if k > 0 && pos < text.len() && matches!(text[pos], b' ' | b'_') {
+            pos += 1;
+        }
+        if !equals_ignore_case(text, pos, word) {
+            return None;
+        }
+        pos += word.len();
+    }
+    Some(pos)
+}
+
+/// Whether `value` is a GUID in a form the dashed-UUID rule misses: 32 hex digits, undashed or
+/// split into groups by spaces or dashes.
+fn is_loose_guid(value: &[u8]) -> bool {
+    value.iter().all(|&c| c.is_ascii_hexdigit() || c == b' ' || c == b'-')
+        && value.iter().filter(|c| c.is_ascii_hexdigit()).count() == GUID_DIGITS
+}
+
+/// The value of a GUID key at `i`, when it is written in a form [`is_loose_guid`] accepts.
+fn guid_key_value(text: &[u8], i: usize) -> Option<Replacement> {
+    let value = value_after_delimiter(text, skip_plural(text, after_key_words(text, i, &[b"guid"])?))?;
+    is_loose_guid(&text[value.begin..value.end]).then_some(Replacement { token: TOKEN_UUID, ..value })
+}
+
+/// Finds the value to hide for a serial, tag, GUID or UUID key starting at `i`.
 fn serial_key_value(text: &[u8], i: usize) -> Option<Replacement> {
     // The key must start a word: "board_serial" and "ProductSerial" qualify, "unserial" does not.
     if i > 0
@@ -382,6 +422,12 @@ fn serial_key_value(text: &[u8], i: usize) -> Option<Replacement> {
         && !(text[i].is_ascii_uppercase() && text[i - 1].is_ascii_lowercase())
     {
         return None;
+    }
+    if let Some(end) = TAG_KEYS.iter().find_map(|words| after_key_words(text, i, words)) {
+        return value_after_delimiter(text, end).map(|value| Replacement { token: TOKEN_SERIAL, ..value });
+    }
+    if let Some(guid) = guid_key_value(text, i) {
+        return Some(guid);
     }
     if equals_ignore_case(text, i, b"uuid") {
         return value_after_delimiter(text, skip_plural(text, i + 4));
@@ -407,7 +453,10 @@ fn redact_serials(text: &[u8]) -> Option<Vec<u8>> {
     let mut i = 0;
     while i < text.len() {
         let c = text[i];
-        if matches!(c, b's' | b'S' | b'u' | b'U') {
+        if matches!(
+            c,
+            b's' | b'S' | b'u' | b'U' | b'a' | b'A' | b'b' | b'B' | b'c' | b'C' | b'p' | b'P' | b'g' | b'G'
+        ) {
             if let Some(value) = serial_key_value(text, i) {
                 rewriter.replace(value.begin, value.end, value.token);
                 i = value.end;

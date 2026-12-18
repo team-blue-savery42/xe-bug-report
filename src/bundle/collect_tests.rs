@@ -274,6 +274,30 @@ fn unavailable_sources_are_skipped_with_the_gate() {
 }
 
 #[test]
+fn an_unavailable_source_can_name_its_own_reason() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(&tmp.path().join("one.txt"), "x");
+    let source = file_source("system/one.txt", &tmp.path().join("one.txt"))
+        .gate(Gate::Root)
+        .available(|| false)
+        .unavailable_reason(|| Some("no such device"));
+    let artifact = run_one(source);
+    assert_eq!(artifact.status, Status::Skipped);
+    assert_eq!(artifact.reason, "no such device");
+    assert_eq!(artifact.gate, Gate::None);
+
+    // No reason of its own: denied with the gate.
+    let source = file_source("system/one.txt", &tmp.path().join("one.txt"))
+        .gate(Gate::Root)
+        .available(|| false)
+        .unavailable_reason(|| None);
+    let artifact = run_one(source);
+    assert_eq!(artifact.status, Status::Skipped);
+    assert_eq!(artifact.gate, Gate::Root);
+    assert_eq!(artifact.reason, "needs root");
+}
+
+#[test]
 fn a_second_source_with_the_same_path_fails_without_reaching_the_sink() {
     let tmp = tempfile::tempdir().unwrap();
     write(&tmp.path().join("one.txt"), "x");

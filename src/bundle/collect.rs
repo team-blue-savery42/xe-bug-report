@@ -700,6 +700,9 @@ impl Collector<'_, '_> {
             match run_guarded(&self.guard, &source.group, self.read_limit, available) {
                 Ok(true) => {}
                 Ok(false) => {
+                    if let Some(reason) = source.unavailable_reason.and_then(|why| why()) {
+                        return vec![artifact.with(Status::Skipped, reason)];
+                    }
                     deny(&mut artifact, source, Status::Skipped);
                     if source.gate == Gate::None {
                         artifact.reason = "not available".to_owned();

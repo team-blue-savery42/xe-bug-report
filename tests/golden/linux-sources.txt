@@ -58,6 +58,11 @@ default  root           system/drm-clients.txt                       Processes t
 default  -              system/display-session.txt                   Login sessions (type, desktop, seat, state) and the process that holds DRM master on each GPU.
 default  -              system/gpu-activity.txt                      Two readings 2 s apart: each GT's frequency, idle residency and throttle reasons, and each client's engine use.
 default  root           system/igsc.txt                              GSC firmware, firmware data and option ROM versions of each discrete GPU.
+default  root           system/bmc-info.txt                          Firmware version and capabilities of the baseboard management controller.
+default  root           system/bmc-clock.txt                         The controller's clock, to relate its event log dates to the host's.
+default  root           system/bmc-sel.txt                           System event log of the baseboard management controller; --since does not filter it.
+default  root           system/bmc-sensors.txt                       Temperature, power and fan sensors of the baseboard management controller.
+default  root           system/bmc-fru.txt                           Field replaceable unit inventory (serial numbers, asset and service tags, Extra fields and GUIDs are redacted).
 minimal  root           processes/4242/                              GPU device nodes, container context, libraries, runtime environment and thread wait states of a process (--pid).
 default  -              pci/lspci-nn.txt                             PCI devices with numeric ids.
 default  -              pci/lspci-tree.txt                           PCI topology as a tree.
