@@ -633,10 +633,10 @@ fn the_unsupported_marker_skips_without_a_gate_and_writes_nothing() {
     assert!(out.files.is_empty());
 
     let mut other = source();
-    other.unsupported_marker = Some("not in the output".to_owned());
+    other.unsupported_marker = vec!["not in the output".to_owned()];
     assert_eq!(run_one(other).status, Status::Collected);
     let mut none = source();
-    none.unsupported_marker = None;
+    none.unsupported_marker.clear();
     assert_eq!(run_one(none).status, Status::Collected);
 
     // A failing run whose output holds the marker is unsupported too, and keeps its exit code.
@@ -1902,4 +1902,43 @@ fn a_group_opened_by_a_timeout_keeps_the_timeout_reason() {
     assert_eq!(out.artifacts[0].status, Status::TimedOut);
     assert_eq!(out.artifacts[1].status, Status::Skipped);
     assert_eq!(out.artifacts[1].reason, earlier_read_reason(SHORT_LIMIT));
+}
+
+#[test]
+fn each_no_device_message_skips_with_its_own_reason_and_writes_nothing() {
+    for message in [
+        "No AMC devices found or enumeration failed.",
+        "Device 0 (0000:03:00.0) has no AMC card.",
+        "No AMC card found for GPU BDF: 0000:03:00.0",
+    ] {
+        let source = outdir_source("xpu-smi/0000-03-00.0/amc-crash/", &format!("echo '{message}'"))
+            .binary()
+            .no_device_marker("No AMC devices found or enumeration failed.")
+            .no_device_marker("has no AMC card.")
+            .no_device_marker("No AMC card found for GPU BDF:")
+            .unsupported_marker("is not a valid subcommand");
+        let out = run(vec![source]);
+        assert_eq!(out.artifacts[0].status, Status::Skipped, "{message}");
+        assert_eq!(out.artifacts[0].reason, "no management controller on this card", "{message}");
+        assert!(out.files.is_empty());
+    }
+    // An unknown subcommand keeps the unsupported reason even when both markers are set.
+    let script = "echo \"'amc' is not a valid subcommand.\"; exit 2";
+    let source = outdir_source("xpu-smi/0000-03-00.0/amc-crash/", script)
+        .no_device_marker("has no AMC card.")
+        .unsupported_marker("is not a valid subcommand");
+    let artifact = run_one(source);
+    assert_eq!(artifact.status, Status::Skipped);
+    assert_eq!(artifact.reason, "not supported by this xpu-smi build");
+    // Any one of several unsupported markers counts.
+    let source = outdir_source("xpu-smi/0000-03-00.0/amc-crash/", "echo second")
+        .unsupported_marker("first")
+        .unsupported_marker("second");
+    let artifact = run_one(source);
+    assert_eq!(artifact.status, Status::Skipped);
+    assert_eq!(artifact.reason, "not supported by this xpu-smi build");
+    // Without a marker in the output the file is collected.
+    let source =
+        outdir_source("d/", "echo data > \"$0/f.bin\"").binary().no_device_marker("has no AMC card.");
+    assert_eq!(run_one(source).status, Status::Collected);
 }

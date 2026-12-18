@@ -91,6 +91,23 @@ pub const RAS_QUERY_FIELDS: &[&str] = &[
 const XPU_SMI_TIMEOUT: Duration = Duration::from_secs(30);
 /// Wall-clock limit of the firmware crash log extraction.
 const CRASHLOG_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Time one `xpu-smi amc --file` transfer is given; the real transfer time is unmeasured.
+const AMC_FILE_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// What xpu-smi prints when the card has no management controller (three wordings, one per way
+/// it can find out).
+const AMC_NO_DEVICE_MARKERS: [&str; 3] =
+    ["No AMC devices found or enumeration failed.", "has no AMC card.", "No AMC card found for GPU BDF:"];
+
+/// The management controller files `xpu-smi amc --file` can read: (file type, directory name, why).
+/// Crash logs come first and the long system trace last.
+const AMC_FILES: [(u8, &str, &str); 4] = [
+    (1, "amc-crash", "Crash logs of the card's management controller."),
+    (3, "amc-gpu-crash", "GPU crash logs read through the management controller."),
+    (4, "amc-telemetry", "Bulk telemetry read through the management controller."),
+    (2, "amc-trace", "System trace log of the card's management controller."),
+];
 /// Time added to the sample count for the `dump` source's limit.
 const SAMPLE_OVERHEAD: Duration = Duration::from_secs(20);
 /// Wall-clock limit of `xpu-smi -v` when asking for the manifest.
@@ -256,7 +273,8 @@ fn gpu_view(source: Source) -> Source {
 ///
 /// Linux: discovery, topology, then per device discovery, statistics, configuration, health, the
 /// processes using the device and RAS counters, then the CPER RAS log, the firmware crash logs (only where `iclg` exists) and the
-/// metric samples. Windows: discovery, topology, then per device discovery, statistics,
+/// metric samples. The management controller files (`xpu-smi amc --file`, four per device) follow the
+/// crash log and do not depend on `iclg`: they are read by `xpu-smi` itself. Windows: discovery, topology, then per device discovery, statistics,
 /// configuration, RAS counters and metric samples (no health, RAS log or crash log).
 pub fn xpu_smi_views(options: &SourceOptions, tools: &Tools) -> Vec<Source> {
     views_for(options, tools, cfg!(target_os = "linux"))
@@ -401,6 +419,36 @@ fn views_for(options: &SourceOptions, tools: &Tools, linux: bool) -> Vec<Source>
                 .unsupported_marker(UNKNOWN_SUBCOMMAND_MARKER)
                 .group(&device_group(device)),
             );
+        }
+    }
+    if linux {
+        for device in &options.devices {
+            for (filetype, name, why) in AMC_FILES {
+                let mut row = view(
+                    &format!("xpu-smi/{}/{name}/", device.bdf.dir_name()),
+                    &args(&[
+                        "amc",
+                        "--file",
+                        "-d",
+                        &device.bdf.to_string(),
+                        "--filetype",
+                        &filetype.to_string(),
+                        "--filename",
+                        &format!("{{outdir}}/{name}.bin"),
+                    ]),
+                    Profile::Default,
+                    why,
+                )
+                .gate(Gate::Root)
+                .binary()
+                .timeout(AMC_FILE_TIMEOUT)
+                .unsupported_marker(UNKNOWN_SUBCOMMAND_MARKER)
+                .group(&device_group(device));
+                for marker in AMC_NO_DEVICE_MARKERS {
+                    row = row.no_device_marker(marker);
+                }
+                out.push(row);
+            }
         }
     }
     if linux && options.samples > 0 {

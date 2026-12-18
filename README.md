@@ -584,6 +584,10 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | default | device_access | `xpu-smi/<dev>/ras-counters.csv` | RAS error counters as the query fields report them. |
 | default | device_access | `xpu-smi/raslog/` | Hardware RAS error records (CPER) of all devices. |
 | default | root | `xpu-smi/<dev>/crashlog/` | Firmware crash log records. |
+| default | root | `xpu-smi/<dev>/amc-crash/` | Crash logs of the card's management controller. |
+| default | root | `xpu-smi/<dev>/amc-gpu-crash/` | GPU crash logs read through the management controller. |
+| default | root | `xpu-smi/<dev>/amc-telemetry/` | Bulk telemetry read through the management controller. |
+| default | root | `xpu-smi/<dev>/amc-trace/` | System trace log of the card's management controller. |
 | default | device_access | `xpu-smi/<dev>/samples.csv` | Metric samples taken one second apart. |
 | minimal | - | `attachments/<n>-<name>/` | A file or directory given with --attach; text is redacted, binary files are not. |
 | minimal | device_access | `devices/probe.txt` | Whether each GPU completes a small memory fill (--probe; submits work to the GPU). |
@@ -662,6 +666,16 @@ Notes on the Linux table:
 - `xpu-smi/<dev>/ras-counters.csv` is skipped as "not supported by this xpu-smi build" while the installed
   `xpu-smi` does not know the `ras.*` and `ecc.errors.*` query fields; `xpu-smi/raslog/` likewise
   on an `xpu-smi` without that subcommand.
+- `xpu-smi/<dev>/amc-*/` hold the files `xpu-smi amc --file` reads from the card's management
+  controller (types 1 to 4: crash logs, system trace, GPU crash logs, bulk telemetry), each saved as
+  a binary `amc-*.bin`, stored as written, not redacted. They need `root`: a normal user gets `skipped` with `needs root`. A card with
+  no management controller gives `skipped`, "no management controller on this card"; a controller
+  with no data of a type gives an empty file; an `xpu-smi` without the `amc` subcommand gives
+  "not supported by this xpu-smi build". Each transfer is given 120 s. `xpu-smi` prints "No AMC
+  devices found or enumeration failed." for both cases, so an enumeration failure on a card that
+  has a controller also shows as "no management controller on this card". The rows share the
+  device's guard group, so a timeout there skips the device's later `xpu-smi` rows (the samples)
+  with the timeout reason.
 - `devices/<dev>/ras-counters.json` is read from the kernel's `drm-ras` generic netlink interface
   (read only; counters are never cleared). It is skipped with "kernel has no drm-ras interface"
   where the kernel lacks it.
@@ -1113,7 +1127,7 @@ Notes on the Windows table:
   platform (name, vendor, version, profile) and each device (name, type, vendor id, device, driver
   and OpenCL C versions, compute units, clock, global memory and largest allocation). A query that
   fails is written with its `CL_*` code and the next one runs; nothing is created on a device.
-- The `health`, `raslog` and `crashlog` views, the coredumps, firmware crash logs, `drm-ras`
+- The `health`, `raslog`, `crashlog` and `amc-*` views, the coredumps, firmware crash logs, `drm-ras`
   counters and the `--probe` fill exist on Linux only. GPUs are found with one PowerShell query of
   the PnP devices.
 
@@ -1135,7 +1149,7 @@ and the manifest `gate` entry use these five names:
 |---|---|---|
 | `kernel_log` | root, CAP_SYSLOG, membership of the 'adm' or 'systemd-journal' group, or sysctl kernel.dmesg_restrict=0 | `kernel/kmsg.txt`, `kernel/kmsg-prev-boot.txt`, `kernel/gpu-history.txt`, `system/syslog` |
 | `device_access` | membership of the 'render' group, or root | the `xpu-smi` queries, `clinfo`, `vainfo`, `vpl-inspect`, `vulkaninfo`, `eglinfo`, `sycl-ls`, `intel_gpu_top`, the Level Zero enumeration (`tools/level-zero.txt`), the Level Zero metrics check (`tools/level-zero-metrics.txt`), the compile checks (`tools/level-zero-build.txt`, `tools/opencl-build.txt`), the `--probe` fill |
-| `root` | root | debugfs, coredumps, the i915 error state, firmware crash logs, the `igsc` firmware versions, the SELinux audit log, the `--trace` recording, `drm-ras` counters, owner-only sysfs attributes, most `xe` module parameters, the `drm.debug` mask, DMI serial numbers, `iclg` crash logs, the detailed `xpu-smi discovery` (DMI tables), other users' DRM clients, and the descriptors, environment, libraries and wait channels of another user's `--pid` process (the process's own user can read them too) |
+| `root` | root | debugfs, coredumps, the i915 error state, firmware crash logs, the `igsc` firmware versions, the SELinux audit log, the `--trace` recording, `drm-ras` counters, owner-only sysfs attributes, most `xe` module parameters, the `drm.debug` mask, DMI serial numbers, `iclg` crash logs, the management controller files (`xpu-smi/<dev>/amc-*/`), the detailed `xpu-smi discovery` (DMI tables), other users' DRM clients, and the descriptors, environment, libraries and wait channels of another user's `--pid` process (the process's own user can read them too) |
 | `sys_admin` | root or CAP_SYS_ADMIN | PCI configuration space beyond the first 64 bytes: `lspci -vvv` link and AER detail, `lspci -xxxx`; `/proc/iomem` addresses |
 | `elevated` | an elevated (Administrator) prompt | Windows: `dumps/listings.txt`, `dumps/wer-kernel-reports.txt`, `system/power-requests.txt`, `system/bcdedit.txt`, the `--trace` recording |
 
@@ -1196,6 +1210,8 @@ Collected as written; review before sharing:
 - binary files given with `--attach` (anything that is not UTF-8 text without NUL bytes, such as a
   SPIR-V module or a compiled kernel): stored as they are, never redacted. File and directory names
   under `attachments/` are kept (characters outside `[A-Za-z0-9._-]` become `_`) and not redacted;
+- the management controller files (`xpu-smi/<dev>/amc-*/*.bin`): binary, as the controller wrote
+  them;
 - the `--trace` recording (`tools/gpu-trace.dat` or `tools/gpu-trace.etl`): system-wide kernel and
   GPU events of the recording window, including the names and ids of every process that ran, as
   the recorder wrote them;
@@ -1240,7 +1256,7 @@ xe-bug-report-20261110T163000Z.zip
   manifest.json
   xpu-smi/   version.txt  discovery.json  topology.txt  raslog/
              <dev>/       discovery.json  stats.json  config.txt  health.json
-                          ras-counters.csv  samples.csv  crashlog/
+                          ras-counters.csv  samples.csv  crashlog/  amc-*/
   system/    operating system, hardware and process environment
   kernel/    kernel log, driver modules and parameters, event logs
   devices/   <dev>/ power state, sysfs attributes, BARs, IOMMU, display, debugfs, drm-ras counters (Linux);

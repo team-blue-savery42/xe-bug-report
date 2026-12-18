@@ -38,6 +38,8 @@ pub const XPU_SMI_NOT_FOUND_REASON: &str = "xpu-smi not found";
 pub const REDACTION_REASON: &str = "withheld because it cannot be redacted; use --no-redact";
 /// The reason of a command whose output holds the source's unsupported marker.
 pub const UNSUPPORTED_REASON: &str = "not supported by this xpu-smi build";
+/// The reason of a command whose output holds one of the source's no-device markers.
+pub const NO_DEVICE_REASON: &str = "no management controller on this card";
 /// The reason of an artifact whose entry could not be written to the archive.
 pub const ARCHIVE_WRITE_REASON: &str = "could not write to the archive";
 
@@ -1144,10 +1146,13 @@ impl Collector<'_, '_> {
         artifact.exit = Some(code);
         // A child killed by a signal produced no result, whatever it printed before it died.
         let crash = crash_reason(code);
-        if let Some(marker) = &source.unsupported_marker
-            && contains_subslice(&child.output, marker.as_bytes())
-        {
+        let seen =
+            |markers: &[String]| markers.iter().any(|m| contains_subslice(&child.output, m.as_bytes()));
+        if seen(&source.unsupported_marker) {
             return artifact.with(Status::Skipped, UNSUPPORTED_REASON);
+        }
+        if seen(&source.no_device_marker) {
+            return artifact.with(Status::Skipped, NO_DEVICE_REASON);
         }
         let marker_seen = source
             .denied_marker
