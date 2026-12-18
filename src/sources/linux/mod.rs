@@ -36,6 +36,7 @@ pub mod rootfs;
 pub mod runtime;
 pub mod selinux;
 pub mod session;
+pub mod smbios;
 pub mod state;
 pub mod system;
 pub mod text;
@@ -313,6 +314,15 @@ fn system_sources(tools: &Tools) -> Vec<Source> {
         Profile::Minimal,
         "Platform vendor, model and BIOS version.",
     ));
+    out.push(
+        builtin(
+            "system/smbios.txt",
+            |reader| vec![smbios::smbios(reader, "system/smbios.txt")],
+            Profile::Default,
+            "BIOS, board, PCI slot, memory module and IPMI data from the SMBIOS table, without serial numbers.",
+        )
+        .gate(Gate::Root),
+    );
     out.push(
         Source::tree(
             "system/dmi-serials/",
