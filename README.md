@@ -506,6 +506,8 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | minimal | root | `system/dmi-serials/` | Platform serial numbers and UUID; omitted while redacting. |
 | minimal | - | `system/ldconfig.txt` | Which GPU runtime libraries the loader can find. |
 | minimal | - | `system/gpu-runtime.txt` | Exact compute runtime versions: ocloc and the files the GPU runtime libraries resolve to. |
+| minimal | - | `system/numa.txt` | NUMA nodes, huge pages and the NUMA placement of each GPU. |
+| minimal | - | `system/iommu.txt` | IOMMU units, boot options and group types of the host. |
 | minimal | kernel_log | `kernel/kmsg.txt` | Kernel log of the current boot, with driver and GPU messages. |
 | default | kernel_log | `kernel/kmsg-prev-boot.txt` | Kernel log of the previous boot, for crashes and hangs. |
 | default | kernel_log | `kernel/gpu-history.txt` | Kernel events of each GPU over the last 30 days: page faults, resets, timeouts, wedged, PCI error recovery. |
@@ -1012,6 +1014,12 @@ Notes on the Linux table:
 - `system/memory-limits.txt` (`--full`) records memory pressure, transparent huge pages, the
   mapping limit and the locked memory limit, which matter for unified shared memory and allocation
   failures.
+- `system/numa.txt` and `system/iommu.txt` need no privilege: they read world-readable sysfs and
+  proc files, so a normal user gets the full files. The NUMA file lists each node (CPUs, distances,
+  free memory, huge pages by size), the system-wide huge page counters, transparent huge pages and
+  the NUMA node and local CPUs of each selected GPU. The IOMMU file lists each unit and its driver,
+  the IOMMU words of the kernel command line, the groups by type and points to each GPU's
+  `devices/<dev>/iommu.txt`. At most 64 nodes, 8 huge page sizes and 4096 groups are listed.
 - Child processes run with core dumps disabled, so a crashing tool never leaves a core file in the
   current directory.
 

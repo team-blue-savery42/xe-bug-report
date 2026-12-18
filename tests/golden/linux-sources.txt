@@ -27,6 +27,8 @@ default  root           system/smbios.txt                            BIOS, board
 minimal  root           system/dmi-serials/                          Platform serial numbers and UUID; omitted while redacting.
 minimal  -              system/ldconfig.txt                          Which GPU runtime libraries the loader can find.
 minimal  -              system/gpu-runtime.txt                       Exact compute runtime versions: ocloc and the files the GPU runtime libraries resolve to.
+minimal  -              system/numa.txt                              NUMA nodes, huge pages and the NUMA placement of each GPU.
+minimal  -              system/iommu.txt                             IOMMU units, boot options and group types of the host.
 minimal  kernel_log     kernel/kmsg.txt                              Kernel log of the current boot, with driver and GPU messages.
 default  kernel_log     kernel/kmsg-prev-boot.txt                    Kernel log of the previous boot, for crashes and hangs.
 default  kernel_log     kernel/gpu-history.txt                       Kernel events of each GPU over the last 30 days: page faults, resets, timeouts, wedged, PCI error recovery.
