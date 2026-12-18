@@ -150,7 +150,7 @@ Collect GPU diagnostics into a redacted zip bundle
 
 Usage: xe-bug-report [--output <file>] [--device <bdf,...>] [--minimal | --full] [--samples <n>]
        [--since <duration>] [--no-redact] [--list] [--json] [--xpu-smi <path>] [--timeout <seconds>]
-       [--pid <pid,...>] [--probe] [--ignore-gpu-state] [--attach <path>]... [--trace <seconds>]
+       [--pid <pid,...>] [--probe] [--nvm] [--ignore-gpu-state] [--attach <path>]... [--trace <seconds>]
        [--verbose]
        xe-bug-report --version | -v
        xe-bug-report --help | -h
@@ -169,6 +169,7 @@ Options:
       --timeout <seconds>  Seconds for the whole run (default: 600, 0 disables the deadline)
       --pid <pid,...>      Processes to describe: DRM device nodes open, container context, GPU libraries mapped, GPU environment, thread states (Linux; comma-separated)
       --probe              Check that each GPU completes a small memory fill; submits work to the GPU (Linux)
+      --nvm                Copy the flash image of each GPU as the kernel exposes it; needs root (Linux)
       --ignore-gpu-state   Read every GPU even when the kernel log says it is failed or wedged (Linux)
       --attach <path>      A file or directory to include under attachments/ (repeatable; text is redacted, binary files are not)
       --trace <seconds>    Record a GPU event trace for 5 to 120 s while you reproduce the problem (trace-cmd as root; WPR elevated)
@@ -201,6 +202,9 @@ xe-bug-report --pid 4242
 
 # Check that each GPU still completes the work it accepts (submits a small fill; Linux).
 xe-bug-report --probe
+
+# Copy the flash image of each GPU, per partition, with its SHA-256 (root; Linux).
+sudo xe-bug-report --nvm
 
 # Add a SPIR-V module and an IGC dump directory to the bundle.
 xe-bug-report --attach kernel.spv --attach ./igc-dumps
@@ -301,6 +305,26 @@ Details of the options:
   step the child was in when it was killed or crashed, or `loader not found`. It is opt-in because
   it submits work to the GPU; without `--probe` nothing is submitted. It needs access to a render
   node (`device_access`). See [Hang safety](#hang-safety-and-signals).
+- `--nvm` copies the flash image of each GPU (Linux only; refused on Windows; off in every profile,
+  `--full` included). It copies what the kernel exposes without decoding it, so the format can
+  differ between device families. The driver (`xe`, or `i915`) registers an auxiliary device
+  `<driver>.nvm.<id>` below the GPU and the `mtd_intel_dg` module turns it into MTD devices: one
+  for the whole flash and one per partition nested below it (on an Arc Pro B70: DESCRIPTOR, GSC,
+  OptionROM and DAM). Each partition is copied from its read-only node `/dev/mtd<N>ro` to
+  `dumps/<dev>/nvm-<partition>.bin` (a flash without partitions to `nvm-flash.bin`), and
+  `dumps/<dev>/nvm.txt` lists each one with its name, size, the bytes read and their SHA-256, or why
+  it was skipped. A partition is cut at 64 MiB (`truncated`), and one that would take the copies
+  of a GPU past 128 MiB is skipped with that reason. Nothing is written to the flash. The nodes are
+  `root`-only, so a normal user gets the row `skipped` with `needs root`; a GPU for which the
+  kernel exposes no flash gets `nvm.txt` `skipped` with the reason. The reads go through the GPU's
+  flash controller, so the row is skipped like the other driver reads when the GPU is `failed`;
+  the row has a guard group of its own. The archive is flushed to disk before the copy, which runs
+  after every source that only reads. The flash reads at about 2 MB/s (measured on an Arc Pro B70:
+  5.3 MiB in 2.7 s), so the row has 180 seconds and the reads are not subject to the 5 second limit
+  of other file reads. Each partition is read up to 64 MiB or what is left of the 128 MiB total,
+  whichever is smaller, so the total is a hard limit. After 150 seconds no further partition is
+  started: the rest are listed in `nvm.txt` as `skipped` with that reason, and `nvm.txt` and the
+  partitions already read are always written.
 - `--ignore-gpu-state` reads every GPU even when the kernel log says it is failed or wedged (Linux
   only; accepted and without effect on Windows). By default the sources that go through a failed or
   wedged GPU are skipped with the reason, because reading it can hang or crash the host; see
@@ -604,6 +628,7 @@ columns are the ones `--list` prints: `PROFILE`, `NEEDS` (the access gate, see
 | default | root | `xpu-smi/<dev>/amc-trace/` | System trace log of the card's management controller. |
 | default | device_access | `xpu-smi/<dev>/samples.csv` | Metric samples taken one second apart. |
 | minimal | - | `attachments/<n>-<name>/` | A file or directory given with --attach; text is redacted, binary files are not. |
+| minimal | root | `dumps/<dev>/nvm*` | Flash image of the GPU as the kernel exposes it, per partition, with its SHA-256 (--nvm). |
 | minimal | device_access | `devices/probe.txt` | Whether each GPU completes a small memory fill (--probe; submits work to the GPU). |
 | minimal | - | `system/gpu-states.txt` | The state of each GPU as the kernel log and PCI config space show it, at the end of the run. |
 | minimal | kernel_log | `kernel/kmsg-during.txt` | Kernel messages logged while the collection ran: how the host reacted to it, not the cause. |
@@ -972,6 +997,9 @@ Notes on the Linux table:
   thread in state `D` with a wait channel such as `dma_fence_default_wait` is waiting on the GPU.
   The process's memory map lock can be held by a thread stuck in the driver, so `/proc/<pid>/maps`
   and `environ` are read last, through a guard group of the process's own.
+- `dumps/<dev>/nvm*` (`nvm-<partition>.bin` and `nvm.txt`) exist only with `--nvm`, whatever the
+  profile, and run after every source that only reads, before `devices/probe.txt`; see `--nvm` in
+  [Usage](#usage).
 - `devices/probe.txt` exists only with `--probe`, whatever the profile, and runs after every source
   that only reads, the xpu-smi views and the attachments included; the archive is flushed to disk
   before it runs. It names each Level Zero device (name, PCI device id, `maxMemAllocSize`), the
@@ -1211,7 +1239,7 @@ and the manifest `gate` entry use these five names:
 |---|---|---|
 | `kernel_log` | root, CAP_SYSLOG, membership of the 'adm' or 'systemd-journal' group, or sysctl kernel.dmesg_restrict=0 | `kernel/kmsg.txt`, `kernel/kmsg-prev-boot.txt`, `kernel/gpu-history.txt`, `system/syslog` |
 | `device_access` | membership of the 'render' group, or root | the `xpu-smi` queries, `clinfo`, `vainfo`, `vpl-inspect`, `vulkaninfo`, `eglinfo`, `sycl-ls`, `intel_gpu_top`, the Level Zero enumeration (`tools/level-zero.txt`), the Level Zero metrics check (`tools/level-zero-metrics.txt`), the compile checks (`tools/level-zero-build.txt`, `tools/opencl-build.txt`), the `--probe` fill |
-| `root` | root | debugfs, coredumps, the i915 error state, firmware crash logs, the `igsc` firmware versions, the SELinux audit log, the `--trace` recording, `drm-ras` counters, owner-only sysfs attributes, most `xe` module parameters, the `drm.debug` mask, DMI serial numbers, `iclg` crash logs, the management controller files (`xpu-smi/<dev>/amc-*/`), the `ipmitool` baseboard management controller rows, the detailed `xpu-smi discovery` (DMI tables), other users' DRM clients, and the descriptors, environment, libraries and wait channels of another user's `--pid` process (the process's own user can read them too) |
+| `root` | root | debugfs, the `--nvm` flash copy, coredumps, the i915 error state, firmware crash logs, the `igsc` firmware versions, the SELinux audit log, the `--trace` recording, `drm-ras` counters, owner-only sysfs attributes, most `xe` module parameters, the `drm.debug` mask, DMI serial numbers, `iclg` crash logs, the management controller files (`xpu-smi/<dev>/amc-*/`), the `ipmitool` baseboard management controller rows, the detailed `xpu-smi discovery` (DMI tables), other users' DRM clients, and the descriptors, environment, libraries and wait channels of another user's `--pid` process (the process's own user can read them too) |
 | `sys_admin` | root or CAP_SYS_ADMIN | PCI configuration space beyond the first 64 bytes: `lspci -vvv` link and AER detail, `lspci -xxxx`; `/proc/iomem` addresses |
 | `elevated` | an elevated (Administrator) prompt | Windows: `dumps/listings.txt`, `dumps/wer-kernel-reports.txt`, `system/power-requests.txt`, `system/bcdedit.txt`, the `--trace` recording |
 
@@ -1277,6 +1305,8 @@ Collected as written; review before sharing:
 - the `--trace` recording (`tools/gpu-trace.dat` or `tools/gpu-trace.etl`): system-wide kernel and
   GPU events of the recording window, including the names and ids of every process that ran, as
   the recorder wrote them;
+- the flash image of `--nvm` (`dumps/<dev>/nvm-*.bin`): the firmware partitions as the flash holds
+  them, stored as they are and never redacted;
 - device coredumps (`dumps/<dev>/devcoredump-N.txt`): GPU engine and VM state, command stream
   snapshots, context images and the name and pid of the faulting process, as the driver wrote them
   (up to 32 MiB);
@@ -1326,7 +1356,7 @@ xe-bug-report-20261110T163000Z.zip
              driver and device listings (Windows)
   pci/       lspci output per GPU and upstream bridge (Linux)
   processes/ <pid>/ status, DRM nodes, container context, GPU environment and GPU libraries of each --pid process (Linux)
-  dumps/     <dev>/ device coredumps and raw firmware crash logs (Linux);
+  dumps/     <dev>/ device coredumps, raw firmware crash logs and, with --nvm, flash partitions (Linux);
              crash dump listings (Windows)
   packages/  installed GPU stack packages, or the driver list (Windows)
   tools/     clinfo, vainfo, vulkaninfo, eglinfo, the Level Zero enumeration and the other user-mode
@@ -1590,7 +1620,7 @@ newest 64 MiB of it); during the run only the config space check is repeated. A 
 answer in time (the power state or config space of a GPU) marks that GPU `failed`, and a
 `panic_on_warn` that cannot be read counts as set.
 
-| State | Meaning | Read through its driver (sysfs, display, debugfs, GuC log, firmware crash logs, `drm-ras`) | Opened by tools that use every GPU (`clinfo`, `vainfo`, Level Zero, Vulkan, `xpu-smi`, `fdinfo` readers, the management engine files of `system/platform-devices.txt`, `--probe`) |
+| State | Meaning | Read through its driver (sysfs, display, debugfs, GuC log, firmware crash logs, `drm-ras`, the `--nvm` flash copy) | Opened by tools that use every GPU (`clinfo`, `vainfo`, Level Zero, Vulkan, `xpu-smi`, `fdinfo` readers, the management engine files of `system/platform-devices.txt`, `--probe`) |
 |---|---|---|---|
 | `ok` | nothing in the kernel log against it | read | run |
 | `wedged` | the driver gave up on it and blocks work, or it is in survivability mode | read, unless `panic_on_warn=1` | run, unless `panic_on_warn=1` |

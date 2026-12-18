@@ -320,6 +320,7 @@ fn run(args: &Args) -> i32 {
         device_filter: !args.devices.is_empty(),
         pids: args.pids.clone(),
         probe: args.probe,
+        nvm: args.nvm,
         attachments: args.attachments.clone(),
         samples: args.samples,
         since: args.since,

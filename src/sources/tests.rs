@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::*;
-use crate::bundle::source::{Keep, ReadOutcome, ReadResult, Reader, Spec, Status, Touch};
+use crate::bundle::source::{Content, Keep, ReadOutcome, ReadResult, Reader, Spec, Status, Touch};
 
 const PATH_A: &str = "/sys/devices/pci0000:00/0000:00:01.0/0000:01:00.0/0000:02:01.0/0000:03:00.0";
 const PATH_B: &str = "/sys/devices/pci0000:80/0000:80:01.0/0000:84:00.0";
@@ -805,6 +805,7 @@ fn the_expanded_table_equals_the_golden_list() {
         devices: vec![GpuDevice { bdf: ADDR_A, os_path: PATH_A.to_owned() }],
         pids: vec![4242],
         probe: true,
+        nvm: true,
         attachments: vec![PathBuf::from("/tmp/kernel.spv")],
         trace: Some(crate::bundle::source::TraceRecording::default()),
         ..SourceOptions::default()
@@ -975,6 +976,46 @@ fn the_probe_runs_only_when_asked_after_every_source_that_only_reads() {
     assert_eq!(order[at + 1..], [GPU_STATES_PATH, "kernel/kmsg-during.txt"]);
     assert!(order[..at].iter().any(|p| p.starts_with("xpu-smi/")));
     assert!(order[..at].iter().any(|p| p.starts_with("attachments/")));
+}
+
+#[test]
+fn the_flash_copy_exists_only_when_asked_and_runs_before_the_probe() {
+    for profile in [Profile::Minimal, Profile::Default, Profile::Full] {
+        assert!(!table(&options(profile, 5)).iter().any(|s| s.rel_path.contains("/nvm")));
+    }
+    let o = SourceOptions { nvm: true, probe: true, ..options(Profile::Minimal, 0) };
+    let sources = sources_with(&o, &ALL_TOOLS);
+    let row = find(&sources, &format!("dumps/{}/nvm*", ADDR_A.dir_name()));
+    assert_eq!((row.gate, row.profile), (Gate::Root, Profile::Minimal));
+    assert_eq!(row.touch, Touch::Driver(ADDR_A));
+    assert_eq!(row.content, Content::Binary);
+    assert!(row.checkpoint, "the archive is flushed before the first copy");
+    assert_eq!(row.group, format!("{}:nvm", device_group(&o.devices[0])));
+    assert_eq!(row.max_bytes, linux::nvm::NVM_PART_MAX);
+    assert_eq!(row.timeout, linux::nvm::TIMEOUT);
+    assert!(row.timeout > linux::nvm::START_LIMIT);
+    let order = paths(&sources);
+    let at = order.iter().rposition(|p| p.ends_with("/nvm*")).unwrap();
+    let probe = order.iter().position(|p| p == "devices/probe.txt").unwrap();
+    assert_eq!(at + 1, probe, "after every source that only reads, with the probe last");
+    // One row per GPU in every profile, `--full` included: the flag is what asks for it.
+    for profile in [Profile::Minimal, Profile::Default, Profile::Full] {
+        let o = SourceOptions { nvm: true, ..options(profile, 5) };
+        assert_eq!(
+            sources_with(&o, &ALL_TOOLS).iter().filter(|s| s.rel_path.ends_with("/nvm*")).count(),
+            o.devices.len()
+        );
+    }
+}
+
+#[test]
+fn the_flash_copy_follows_the_selected_gpu_only() {
+    let mut o = SourceOptions { nvm: true, device_filter: true, ..options(Profile::Minimal, 0) };
+    assert_eq!(o.devices.len(), 2);
+    o.devices.truncate(1);
+    let rows: Vec<String> =
+        paths(&sources_with(&o, &ALL_TOOLS)).into_iter().filter(|p| p.contains("/nvm")).collect();
+    assert_eq!(rows, [format!("dumps/{}/nvm*", ADDR_A.dir_name())]);
 }
 
 #[test]

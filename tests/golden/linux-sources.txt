@@ -127,6 +127,7 @@ default  root           xpu-smi/0000-03-00.0/amc-telemetry/          Bulk teleme
 default  root           xpu-smi/0000-03-00.0/amc-trace/              System trace log of the card's management controller.
 default  device_access  xpu-smi/0000-03-00.0/samples.csv             Metric samples taken one second apart.
 minimal  -              attachments/1-kernel.spv/                    A file or directory given with --attach; text is redacted, binary files are not.
+minimal  root           dumps/0000-03-00.0/nvm*                      Flash image of the GPU as the kernel exposes it, per partition, with its SHA-256 (--nvm).
 minimal  device_access  devices/probe.txt                            Whether each GPU completes a small memory fill (--probe; submits work to the GPU).
 minimal  -              system/gpu-states.txt                        The state of each GPU as the kernel log and PCI config space show it, at the end of the run.
 minimal  kernel_log     kernel/kmsg-during.txt                       Kernel messages logged while the collection ran: how the host reacted to it, not the cause.
