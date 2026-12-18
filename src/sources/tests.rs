@@ -246,7 +246,7 @@ fn device_sources_carry_the_device_group_and_directory() {
             assert!(!mine.is_empty(), "{prefix}");
             for source in mine {
                 // The PMT crash logs are read by intel_vsec, not the GPU driver.
-                let expected = if source.rel_path.contains("/pmt-crashlog") {
+                let expected = if source.rel_path.contains("/pmt-") {
                     format!("{group}:pmt")
                 } else if source.rel_path == format!("dumps/{dir}/") {
                     // Saved buffers: I/O errors of the device must not skip them.
@@ -871,7 +871,7 @@ fn expected_touch(path: &str) -> Touch {
     let driver_row = ["sysfs/", "display.txt", "debugfs/", "guc-log/", "ras-counters.json"]
         .iter()
         .any(|tail| path.ends_with(tail))
-        || path.contains("pmt-crashlog");
+        || path.contains("pmt-");
     if let Some(bdf) = own.filter(|_| driver_row) {
         Touch::Driver(bdf)
     } else if any_gpu

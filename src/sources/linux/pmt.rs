@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Firmware crash logs of the platform telemetry interface (`/sys/class/intel_pmt/crashlog*`).
+//! Crash log and telemetry regions of the platform telemetry interface (`/sys/class/intel_pmt`).
 //!
 //! Attributes are only read, never written. The raw crash log and the text describing each region
 //! are separate sources because redaction applies to a whole source.
@@ -15,35 +15,64 @@ use super::text::format_probe_line;
 
 /// The class directory of the platform telemetry regions.
 pub const PMT_CLASS_DIR: &str = "/sys/class/intel_pmt";
-/// Name prefix of a crash log region.
-const PMT_REGION_PREFIX: &str = "crashlog";
-/// Attributes described in the text part, in output order.
+/// Attributes of a crash log region described in the text part, in output order.
 const PMT_INFO_KEYS: &[&str] = &["guid", "size", "offset", "enable", "error", "trigger", "consumed"];
-/// Size cap of one raw crash log region.
-const PMT_CRASHLOG_MAX: Bytes = Bytes::mib(1);
+/// Attributes of a telemetry region described in the text part, in output order.
+const PMT_TELEM_INFO_KEYS: &[&str] = &["guid", "size", "offset"];
+/// Size cap of one raw region.
+const PMT_REGION_MAX: Bytes = Bytes::mib(1);
 
-/// Which file of a crash log region a source collects.
+/// Which kind of region of the class directory a source collects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PmtKind {
+    /// `crashlog<N>`: a firmware crash log.
+    Crashlog,
+    /// `telem<N>`: a telemetry region, decoded with the guid of the region.
+    Telemetry,
+}
+
+impl PmtKind {
+    /// The entry name prefix, which is also the name of the data file of the region.
+    #[must_use]
+    const fn prefix(self) -> &'static str {
+        match self {
+            Self::Crashlog => "crashlog",
+            Self::Telemetry => "telem",
+        }
+    }
+
+    #[must_use]
+    const fn info_keys(self) -> &'static [&'static str] {
+        match self {
+            Self::Crashlog => PMT_INFO_KEYS,
+            Self::Telemetry => PMT_TELEM_INFO_KEYS,
+        }
+    }
+}
+
+/// Which file of a region a source collects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PmtPart {
-    /// `pmt-<region>.bin`: the raw crash log.
+    /// `pmt-<region>.bin`: the raw region.
     Binary,
-    /// `pmt-<region>.txt`: guid, size, offset and the enable, error, trigger and consumed state.
+    /// `pmt-<region>.txt`: the attributes that describe the region.
     Info,
 }
 
-/// Whether a directory entry names a crash log region: `crashlog` followed by at least one digit
-/// and nothing else. A telemetry region does not qualify.
-pub fn is_pmt_crashlog_name(name: &str) -> bool {
-    name.strip_prefix(PMT_REGION_PREFIX)
-        .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+/// Whether a directory entry names a region of `kind`: its prefix followed by at least one digit
+/// and nothing else. A region of the other kind does not qualify.
+#[must_use]
+pub fn is_pmt_region_name(name: &str, kind: PmtKind) -> bool {
+    name.strip_prefix(kind.prefix()).is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// The platform-telemetry crash logs of one device.
-///
-/// Looks at every `crashlog*` entry of `class_dir` whose `device` link resolves below `os_path`
-/// (the intel_vsec child of the GPU). For [`PmtPart::Binary`] one artifact per region: Collected,
-/// Truncated (1 MiB cap), Skipped (`needs root`) or Failed. For [`PmtPart::Info`] one Collected
-/// artifact per region. Empty when the device has no crash log region.
+/// Whether a directory entry names a crash log region.
+#[must_use]
+pub fn is_pmt_crashlog_name(name: &str) -> bool {
+    is_pmt_region_name(name, PmtKind::Crashlog)
+}
+
+/// The crash logs of one device; see [`pmt_regions`].
 pub fn pmt_crashlogs(
     reader: &dyn Reader,
     class_dir: &Path,
@@ -51,10 +80,27 @@ pub fn pmt_crashlogs(
     os_path: &str,
     part: PmtPart,
 ) -> Vec<Produced> {
+    pmt_regions(reader, class_dir, dir_rel, os_path, PmtKind::Crashlog, part)
+}
+
+/// The platform-telemetry regions of `kind` of one device.
+///
+/// Looks at every entry of `class_dir` of that kind whose `device` link resolves below `os_path`
+/// (the intel_vsec child of the GPU). For [`PmtPart::Binary`] one artifact per region: Collected,
+/// Truncated (1 MiB cap), Skipped (`needs root`) or Failed. For [`PmtPart::Info`] one Collected
+/// artifact per region. Empty when the device has no region of that kind.
+pub fn pmt_regions(
+    reader: &dyn Reader,
+    class_dir: &Path,
+    dir_rel: &str,
+    os_path: &str,
+    kind: PmtKind,
+    part: PmtPart,
+) -> Vec<Produced> {
     let mut regions: Vec<PathBuf> = match fs::read_dir(class_dir) {
         Ok(entries) => entries
             .filter_map(Result::ok)
-            .filter(|e| is_pmt_crashlog_name(&e.file_name().to_string_lossy()))
+            .filter(|e| is_pmt_region_name(&e.file_name().to_string_lossy(), kind))
             .map(|e| e.path())
             .collect(),
         Err(_) => return Vec::new(),
@@ -81,7 +127,7 @@ pub fn pmt_crashlogs(
             PmtPart::Binary => {
                 if let Some(mut produced) = from_read(
                     format!("{base}.bin"),
-                    read_head(reader, &region.join("crashlog"), PMT_CRASHLOG_MAX),
+                    read_head(reader, &region.join(kind.prefix()), PMT_REGION_MAX),
                 ) {
                     produced.via = via;
                     out.push(produced);
@@ -89,7 +135,7 @@ pub fn pmt_crashlogs(
             }
             PmtPart::Info => {
                 let mut text = String::new();
-                for key in PMT_INFO_KEYS {
+                for key in kind.info_keys() {
                     text.push_str(&format_probe_line(key, &read_head(reader, &region.join(key), PROBE_MAX)));
                     text.push('\n');
                 }

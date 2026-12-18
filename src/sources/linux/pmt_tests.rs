@@ -132,3 +132,51 @@ fn a_missing_attribute_is_omitted() {
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].rel_path, "dumps/x/pmt-crashlog1.bin");
 }
+
+fn add_telem(class_dir: &Path, name: &str, owner: &Path, guid: &str) {
+    fs::create_dir_all(owner).unwrap();
+    let region = class_dir.join(name);
+    fs::create_dir_all(&region).unwrap();
+    for (file, value) in [("guid", format!("{guid}\n")), ("size", "512\n".into()), ("offset", "64\n".into())]
+    {
+        fs::write(region.join(file), value).unwrap();
+    }
+    fs::write(region.join("telem"), [9u8, 8, 7]).unwrap();
+    std::os::unix::fs::symlink(owner, region.join("device")).unwrap();
+}
+
+#[test]
+fn telemetry_regions_are_taken_from_the_device_and_not_confused_with_crash_logs() {
+    let scratch = PrivateTempDir::create("xe-bug-report-test-").unwrap();
+    let root = fs::canonicalize(scratch.path()).unwrap();
+    let class_dir = root.join("class");
+    let device = root.join("devices").join("0000:03:00.0");
+    add_telem(&class_dir, "telem3", &device.join("intel_vsec.telemetry.1"), "0x5e2f8201");
+    add_region(&class_dir, "crashlog0", &device.join("intel_vsec.crashlog.2"), "0x1");
+    add_telem(&class_dir, "telem4", &root.join("devices/0000:84:00.0/intel_vsec.telemetry.1"), "0x2");
+    add_telem(&class_dir, "telemetry", &device.join("intel_vsec.telemetry.1"), "0x3");
+
+    let dir_rel = "dumps/0000-03-00.0/";
+    let dev = device.to_string_lossy().into_owned();
+    let reader = FsReader::new(false);
+    let kind = PmtKind::Telemetry;
+    let binary = pmt_regions(&reader, &class_dir, dir_rel, &dev, kind, PmtPart::Binary);
+    assert_eq!(binary.len(), 1);
+    assert_eq!(binary[0].rel_path, format!("{dir_rel}pmt-telem3.bin"));
+    assert_eq!(binary[0].data, [9, 8, 7]);
+    assert_eq!(binary[0].via, class_dir.join("telem3").to_string_lossy());
+    assert!(reader.cap_seen.lock().unwrap().iter().all(|&c| c == 1024 * 1024));
+
+    let info = pmt_regions(&reader, &class_dir, dir_rel, &dev, kind, PmtPart::Info);
+    assert_eq!(info.len(), 1);
+    assert_eq!(info[0].rel_path, format!("{dir_rel}pmt-telem3.txt"));
+    assert_eq!(String::from_utf8_lossy(&info[0].data), "guid: 0x5e2f8201\nsize: 512\noffset: 64\n");
+
+    // The crash log wrapper does not see the telemetry region.
+    let crash = pmt_crashlogs(&reader, &class_dir, dir_rel, &dev, PmtPart::Binary);
+    assert_eq!(crash.len(), 1);
+    assert_eq!(crash[0].rel_path, format!("{dir_rel}pmt-crashlog0.bin"));
+    assert!(is_pmt_region_name("telem10", kind));
+    assert!(!is_pmt_region_name("crashlog0", kind));
+    assert!(!is_pmt_region_name("telem", kind));
+}
