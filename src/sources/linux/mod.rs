@@ -225,6 +225,23 @@ fn system_sources(tools: &Tools) -> Vec<Source> {
         .gate(Gate::SysAdmin)
         .available(system::has_sys_admin),
     );
+    // The kernel refuses to open /proc/mtrr without CAP_SYS_ADMIN, although the file is 0644.
+    out.push(
+        Source::file(
+            "system/mtrr",
+            "/proc/mtrr",
+            Profile::Default,
+            "Memory type ranges the firmware set up.",
+        )
+        .gate(Gate::SysAdmin)
+        .available(system::has_sys_admin),
+    );
+    out.push(Source::file(
+        "system/pci-devices",
+        "/proc/bus/pci/devices",
+        Profile::Default,
+        "PCI devices, BARs and IRQs as the kernel lists them.",
+    ));
     out.push(builtin(
         "system/clocks.txt",
         |reader| system::clocks_builtin(reader, "system/clocks.txt"),
