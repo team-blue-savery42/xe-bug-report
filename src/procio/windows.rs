@@ -10,8 +10,8 @@ use std::process::{Child, Command};
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use super::{Keep, ReadOutcome, ReadResult};
 use super::{capacity, is_utf8_allowing_cut_tail, parse_pathext, pathext_candidates, read_stream};
-use crate::bundle::source::{Keep, ReadOutcome, ReadResult};
 use crate::sys;
 use crate::sys::windows::{CREATE_NO_WINDOW, Job, oem_to_utf8};
 use crate::units::Bytes;

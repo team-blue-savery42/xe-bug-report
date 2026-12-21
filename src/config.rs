@@ -23,9 +23,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::bundle::source::{Keep, ReadOutcome};
 use crate::guard::Guard;
-use crate::procio::{ToolLocations, read_file_bounded};
+use crate::procio::{Keep, ReadOutcome, ToolLocations, read_file_bounded};
 use crate::units::Bytes;
 
 /// Largest configuration file read.
