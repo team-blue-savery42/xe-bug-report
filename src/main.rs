@@ -30,8 +30,6 @@ use xe_bug_report::{GpuDevice, SourceOptions, config, diag, sources};
 const EXIT_FAILURE: i32 = 1;
 /// The prefix of plain-text error messages.
 const ERROR_PREFIX: &str = "xe-bug-report: ";
-/// How long the PCI enumeration may take.
-const ENUMERATION_LIMIT: Duration = Duration::from_secs(5);
 
 fn main() {
     #[cfg(any(target_os = "linux", windows))]
@@ -158,7 +156,7 @@ fn apply_config() -> Result<(), String> {
 /// The GPUs the OS reports; the enumeration reads sysfs (or runs a query), so it is guarded like
 /// every other read.
 fn enumerate_gpus() -> Vec<GpuDevice> {
-    let found = Guard::new(ENUMERATION_LIMIT).bounded("enumeration", sources::gpus_from_os);
+    let found = Guard::new(sources::ENUMERATION_LIMIT).bounded("enumeration", sources::gpus_from_os);
     if found.is_none() {
         log::warn!("the PCI enumeration did not finish; no GPU is assumed present");
     }
