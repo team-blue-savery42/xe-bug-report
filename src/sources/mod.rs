@@ -45,6 +45,14 @@ pub const GATE_DETECTION_LIMIT: Duration = linux::gate::DETECTION_LIMIT;
 #[cfg(not(target_os = "linux"))]
 pub const GATE_DETECTION_LIMIT: Duration = Duration::from_secs(5);
 
+/// How long [`gpus_from_os`] is waited for: it reads sysfs on Linux.
+#[cfg(not(windows))]
+pub const ENUMERATION_LIMIT: Duration = Duration::from_secs(5);
+/// How long [`gpus_from_os`] is waited for: the PowerShell query's own limit and time to stop it,
+/// so that a slow PowerShell start still finds the GPUs.
+#[cfg(windows)]
+pub const ENUMERATION_LIMIT: Duration = Duration::from_secs(windows::gpus::ENUMERATION_TIMEOUT.as_secs() + 5);
+
 /// The entry that reports the GPU states; the writer files its result lines under this name.
 pub const GPU_STATES_PATH: &str = "system/gpu-states.txt";
 

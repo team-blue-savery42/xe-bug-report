@@ -19,7 +19,7 @@ const ADDRESS_FUNCTION_MASK: u32 = 0x7;
 /// The highest PCI device number.
 const MAX_DEVICE: u32 = 31;
 /// How long the enumeration may take (PowerShell start-up is slow on a cold machine).
-const ENUMERATION_TIMEOUT: Duration = Duration::from_secs(30);
+pub const ENUMERATION_TIMEOUT: Duration = Duration::from_secs(30);
 /// The most output read from the enumeration.
 const ENUMERATION_MAX_OUTPUT: Bytes = Bytes::mib(1);
 
