@@ -11,8 +11,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use super::extract::shorten;
 use crate::bundle::source::Touch;
+use crate::kernel_log::shorten;
 use crate::pci::PciAddress;
 
 /// Evidence entries kept per GPU.

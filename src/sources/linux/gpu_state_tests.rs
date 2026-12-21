@@ -382,7 +382,7 @@ fn evidence_lines_are_trimmed_and_cut() {
     let kept = &state.evidence[0];
     assert!(kept.starts_with("xe 0000:03:00.0"));
     assert!(kept.ends_with(" ..."));
-    assert_eq!(kept.chars().count(), crate::sources::linux::extract::LINE_MAX_CHARS + " ...".len());
+    assert_eq!(kept.chars().count(), crate::kernel_log::LINE_MAX_CHARS + " ...".len());
 }
 
 #[test]

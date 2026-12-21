@@ -59,7 +59,6 @@ fn kernel_lines_give_their_stamp_wall_time_and_message() {
 
 // Kernel logs exist only in Linux bundles, and only Linux builds have the extract's matchers
 // that pick their GPU lines.
-#[cfg(target_os = "linux")]
 #[test]
 fn gpu_kernel_lines_milestones_and_the_previous_boot_end_are_kept() {
     let mut timeline = Timeline::new(&["0000:03:00.0".to_owned()]);
@@ -105,7 +104,6 @@ fn gpu_kernel_lines_milestones_and_the_previous_boot_end_are_kept() {
 }
 
 /// A `/dev/kmsg` log (stamps only) of a boot 1000 s old with clocks read at `T0`.
-#[cfg(target_os = "linux")]
 fn ring_timeline(suspends: u32, suspended_s: u64, log: &str) -> (String, String) {
     let mut timeline = Timeline::new(&[]);
     timeline.observe(
@@ -121,12 +119,10 @@ fn ring_timeline(suspends: u32, suspended_s: u64, log: &str) -> (String, String)
     timeline.finish(at(T0))
 }
 
-#[cfg(target_os = "linux")]
 const RING: &str = "[  100.000000] xe 0000:03:00.0: [drm] *ERROR* before\n\
 [  500.000000] PM: suspend exit\n\
 [  900.000000] xe 0000:03:00.0: [drm] *ERROR* after\n";
 
-#[cfg(target_os = "linux")]
 #[test]
 fn ring_stamps_are_mapped_exactly_without_or_with_one_known_suspend() {
     let (text, _) = ring_timeline(0, 0, RING);
@@ -155,7 +151,6 @@ fn ring_stamps_are_mapped_exactly_without_or_with_one_known_suspend() {
     assert!(!text.lines().any(|l| l.starts_with('~')), "{text}");
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn ring_stamps_before_an_unknown_resume_are_marked_approximate() {
     let (text, _) = ring_timeline(3, 60, RING);
@@ -303,7 +298,6 @@ fn a_long_timeline_keeps_its_start_and_end() {
 }
 
 /// The kernel messages of the run repeat the end of `kernel/kmsg.txt`; each event counts once.
-#[cfg(target_os = "linux")]
 #[test]
 fn the_kernel_messages_of_the_run_add_only_what_the_log_lacks() {
     let mut timeline = Timeline::new(&[]);
@@ -336,7 +330,6 @@ fn the_kernel_messages_of_the_run_add_only_what_the_log_lacks() {
 
 /// A ring line of the run has the printk stamp only, as in `kernel/kmsg.txt`: it is mapped with the
 /// clocks, and the line the log has too is dropped.
-#[cfg(target_os = "linux")]
 #[test]
 fn ring_lines_of_the_run_are_mapped_and_not_repeated() {
     let mut timeline = Timeline::new(&[]);
@@ -369,7 +362,6 @@ fn ring_lines_of_the_run_are_mapped_and_not_repeated() {
 
 /// A `kernel/kmsg.txt` cut at its event cap does not hide the events of the run's log that it does
 /// not show.
-#[cfg(target_os = "linux")]
 #[test]
 fn a_capped_log_hides_only_the_events_it_shows() {
     let wall = format_time(T0 - 1000 * MICROS);
@@ -400,7 +392,6 @@ fn a_capped_log_hides_only_the_events_it_shows() {
 
 /// A line repeated across the start of the run (the same text within a second) is one event, as
 /// it would be inside one log.
-#[cfg(target_os = "linux")]
 #[test]
 fn a_line_repeated_across_the_start_of_the_run_counts_once() {
     let mut timeline = Timeline::new(&[]);
