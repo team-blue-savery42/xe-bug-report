@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: MIT
+# One run, from the command line to the archive.
+shape: sequence-diagram
+
+user: "User"
+main: "main"
+writer: "bundle::writer"
+gate: "GPU-state gate\n(Linux)"
+collect: "bundle::collect\n(one thread)"
+helper: "Guard helper\nthreads"
+child: "Child process"
+zip: "archive (zip)"
+
+user -> main: "xe-bug-report [options]"
+main -> main: "parse arguments; arm the backstop\n(deadline + 60 s, exit 124)"
+main -> main: "load the config file (trust check);\nenumerate GPUs: sysfs (5 s limit),\nor PowerShell on Windows (35 s)"
+main -> main: "check --device, --pid, --attach\nand the output path;\noptional --trace recording"
+main -> writer: "write_bundle(request,\nsources::PLATFORM)"
+writer -> gate: "detect GPU states (at most 35 s)"
+gate -> writer: "states, or: block every GPU source"
+writer -> zip: "create <output>.partial"
+
+each: "For each row of the table, in order" {
+  shape: edge-group
+  writer -> collect: "next source"
+  collect -> gate: "refresh once per group; verdict(touch)"
+  collect -> helper: "file, tree, builtin or command\nwith a time limit"
+  helper -> child: "spawn: fixed argv,\nown process group or job"
+  child -> helper: "merged, capped output"
+  helper -> collect: "data, or abandoned at the limit"
+  collect -> collect: "keep_lines, size cap, redaction"
+  collect -> zip: "entry (flush before risky sources)"
+}
+
+writer -> zip: "timeline.txt, results.txt, manifest.json"
+writer -> zip: "finish, sync, rename into place"
+writer -> main: "per-source statuses"
+main -> user: "report (or JSON); exit 0"

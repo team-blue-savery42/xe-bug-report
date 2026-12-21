@@ -1715,5 +1715,6 @@ Caveats:
 
 ## Development
 
-Build, test, commit and release rules: [CONTRIBUTING.md](CONTRIBUTING.md). License: MIT
+Design, data flow and security model: [docs/architecture.md](docs/architecture.md). Build, test,
+commit and release rules: [CONTRIBUTING.md](CONTRIBUTING.md). License: MIT
 (`LICENSE`).

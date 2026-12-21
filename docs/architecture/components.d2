@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: MIT
+# Crate modules, grouped by role, top to bottom in dependency order: each row uses only itself and
+# the rows below it.
+grid-columns: 1
+grid-gap: 24
+
+entry: "Entry points" {
+  grid-columns: 4
+  main: "main.rs\narguments, deadline, backstop,\nchild dispatch, exit code;\npasses sources::PLATFORM"
+  cli: "cli.rs\nclap parsing, --since"
+  config: "config.rs\ntool locations,\ntrust check"
+  diff: "diff.rs\ndiff a.zip b.zip"
+}
+
+sources: "sources/: what to collect, described as data" {
+  grid-columns: 5
+  table: "mod.rs\nthe one source table,\nprofile filter, PLATFORM"
+  linux: "linux/\nrows, builtins,\nGPU-state gate, --probe,\n--nvm, --pid, --trace"
+  windows: "windows/\nrows, PowerShell scripts,\nWER, WPR (--trace)"
+  childsrc: "level_zero/, opencl*.rs\nchecks that run\nin a child process"
+  extra: "attach.rs, trace.rs,\nsycl.rs, ocloc.rs,\ndebug_keys.rs"
+}
+
+bundle: "bundle/: how to collect" {
+  grid-columns: 5
+  model: "source.rs\nSource, Spec, Gate, Reader,\nTouch, Profile, Status"
+  writer: "writer.rs\nPlatform services in: table,\ngate detection (guarded),\ncheckpoints, final entries"
+  collect: "collect.rs\nper-source pipeline:\ncaps, filters, redaction"
+  derived: "timeline.rs, results.rs,\nmanifest.rs, summary.rs"
+  identity: "identity.rs\nthis machine's names\nfor the redactor"
+}
+
+output: "Output" {
+  grid-columns: 2
+  redact: "redact/\nrules, name matching, JSON by key"
+  archive: "archive/\nzip writer (.partial, then rename),\nzip reader for diff"
+}
+
+base: "Foundations and utilities" {
+  grid-columns: 4
+  guard: "guard.rs\ntimed helper threads,\ngroups that open on a hang"
+  procio: "procio/\nrun_child, bounded reads\n(Keep, ReadResult), PATH policy,\nprivate temp dirs"
+  sys: "sys/: the only unsafe code\nlibc, windows-sys, dlopen,\nLevel Zero and OpenCL bindings"
+  klog: "kernel_log.rs\nGPU error and firmware\nlines of a kernel log"
+}
+
+notes: "Dependency notes" {
+  grid-columns: 3
+  inject: "main.rs passes sources::PLATFORM\nto write_bundle: bundle/ never\nimports sources/"
+  io: "Keep, ReadOutcome, ReadResult are\ndefined in procio/; bundle::source\nre-exports them"
+  names: "timeline, results and diff still\nfind entries by name: a coupling\nby convention, not by import"
+}

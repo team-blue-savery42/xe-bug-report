@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: MIT
+# System context: who runs the tool, what it reads, what it writes.
+vars: {d2-config: {layout-engine: elk}}
+direction: right
+
+engineer: "Engineer or CI job" {shape: person}
+recipient: "Bug tracker or\ntriage engineer" {shape: person}
+
+host: "The machine with the GPU problem" {
+  xbr: "xe-bug-report\none process, one run,\nno daemon, no network"
+
+  os: "Kernel interfaces, read directly (Linux)" {
+    linux: "sysfs, procfs, allowlisted debugfs,\ntracefs, /dev/kmsg, PCI config space,\ndrm-ras netlink, /dev/mtd*ro (--nvm)"
+  }
+
+  tools: "Installed tools, run as child processes\nLinux: xpu-smi, lspci, journalctl, clinfo,\nvulkaninfo, package managers, ...\nWindows: reg, PowerShell (WMI, PnP),\nwevtutil, pnputil, xpu-smi, ..." {
+    shape: rectangle
+    style.stroke-dash: 3
+  }
+
+  child: "xe-bug-report child process\n(the same executable, started again)"
+  runtime: "GPU runtime, loaded at run time\nLevel Zero loader, OpenCL ICD loader"
+  gpu: "GPU(s)\nkernel driver xe / i915,\nor the Windows driver" {shape: hexagon}
+  bundle: "xe-bug-report-<UTC>.zip\nredacted, with manifest.json\n(+ <output>.dat/.etl for a\ntrace over 512 MiB)" {shape: page}
+
+  xbr -> os: "bounded reads"
+  xbr -> tools: "fixed argv, no shell,\ntime and size limits"
+  xbr -> child: "GPU library work\nisolated in a child"
+  child -> runtime: "dlopen / LoadLibraryExW"
+  runtime -> gpu
+  tools -> gpu: "some open\nevery GPU"
+  os -> gpu
+  xbr -> bundle: "writes"
+}
+
+engineer -> host.xbr: "runs it: user, sudo\nor elevated prompt"
+host.bundle -> recipient: "attached by the engineer"

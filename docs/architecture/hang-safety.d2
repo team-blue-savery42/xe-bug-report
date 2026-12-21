@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: MIT
+# Layers that keep a wedged driver or filesystem from hanging the run.
+direction: down
+
+l1: "1. GPU-state gate (Linux)\nkernel log + config space read before any GPU source;\nfailed GPUs are not touched, wedged ones not when\npanic_on_warn=1, a GPU without driver not through it"
+l2: "2. Every read, child and builtin has a limit\nfile read 5 s on a helper thread; table child 10 s by\ndefault; builtin its own limit; killed with group or job"
+l3: "3. Groups\na read that misses its limit opens its group for good:\nthe rest of it is skipped, other groups go on\n(not for a builtin timeout or a host child timeout)"
+l4: "4. Fail fast on a dead device\n3 I/O errors in a row (EIO, ETIMEDOUT, ENXIO;\nENODEV from sysfs) skip the rest of that GPU's group"
+l5: "5. Checkpoints\nthe archive is synced before sources that can take\nthe host down, so <output>.partial keeps what was read"
+l6: "6. Run deadline (--timeout, default 600 s, + --trace)\nremaining sources are skipped; the archive is still finished"
+l7: "7. Backstop thread\ncovers unguarded steps (PATH lookups, archive writes):\n60 s after the deadline, remove <output>.partial, exit 124"
+
+l1 -> l2 -> l3 -> l4 -> l5 -> l6 -> l7
+
+groups: "Guard groups" {
+  grid-columns: 3
+  dev: "device:<bdf>\nlive reads of one GPU"
+  dumps: "device:<bdf>:dumps\ncoredumps, error state"
+  pmt: "device:<bdf>:pmt\ntelemetry, crash logs"
+  nvm: "device:<bdf>:nvm\n--nvm flash copy"
+  l0: "level-zero\nLevel Zero checks,\nOpenCL compile check"
+  usermode: "usermode\nclinfo, vulkaninfo, ..."
+  clients: "drm-clients\nfdinfo scan, activity"
+  files: "user-files\nhome and working dir"
+  own: "probe, igsc, bmc,\ntracefs, trace"
+  per: "process:<pid>,\nattachment:<n>"
+  host: "host\neverything else (shared)"
+}
+l3 -> groups {style.stroke-dash: 3}
