@@ -483,8 +483,8 @@ collect.
 | Code | Meaning |
 |---|---|
 | 0 | The archive was written, whatever was skipped. Also `--list`, `--help`, `--version`, and a `diff` that read both bundles, whether they differ or not. |
-| 1 | Invalid arguments, a `--device` that is not present, a `--pid` that is not running, an `--attach` path that does not exist, an output file that already exists or cannot be created, or a write failure. Nothing was written. For `diff`: a bundle that cannot be read. |
-| 124 | The backstop fired: the collection did not finish 60 seconds after the `--timeout` deadline. No archive is left behind. |
+| 1 | Invalid arguments, a `--device` that is not present, a `--pid` that is not running, an `--attach` path that does not exist, an output file that already exists or cannot be created, or a write failure. No archive was written. An output that exists or cannot be created fails before anything is recorded; a write that fails later, after a `--trace` over 512 MiB, leaves that trace next to the output path. For `diff`: a bundle that cannot be read. |
+| 124 | The backstop fired: the collection did not finish 60 seconds after the `--timeout` deadline. No archive is left behind (a trace over 512 MiB kept next to the output path stays). |
 
 ## Use cases
 

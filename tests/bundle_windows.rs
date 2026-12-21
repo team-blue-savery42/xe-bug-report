@@ -132,6 +132,21 @@ fn a_minimal_bundle_is_a_valid_zip_with_the_manifest_last() {
 }
 
 #[test]
+fn an_existing_output_is_refused_before_a_trace_is_recorded() {
+    let dir = common::temp_dir();
+    let target = dir.path().join("b.zip");
+    std::fs::write(&target, b"keep me").unwrap();
+    let args: [&std::ffi::OsStr; 5] =
+        ["--minimal".as_ref(), "--trace".as_ref(), "5".as_ref(), "--output".as_ref(), target.as_os_str()];
+    let run = common::run(args);
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    assert!(run.stderr.contains("already exists"), "{}", run.stderr);
+    // Neither a recording nor the notice that none is made: the trace was not started.
+    assert!(!run.stderr.contains("GPU trace"), "{}", run.stderr);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
 fn an_existing_output_is_refused_and_left_alone() {
     let dir = common::temp_dir();
     let target = dir.path().join("b.zip");

@@ -579,3 +579,20 @@ fn sync_is_refused_once_the_writer_has_failed() {
     assert!(w.add("/bad", b"x", now()).is_err());
     assert!(w.sync().is_err());
 }
+
+#[test]
+fn check_output_refuses_what_create_refuses_and_leaves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("b.zip");
+    ZipWriter::check_output(&path).unwrap();
+    assert_eq!(listing(dir.path()), Vec::<String>::new());
+
+    fs::write(dir.path().join("b.zip.partial"), b"old").unwrap();
+    assert!(matches!(ZipWriter::check_output(&path), Err(Error::OutputUnwritable { .. })));
+    assert_eq!(fs::read(dir.path().join("b.zip.partial")).unwrap(), b"old");
+
+    fs::write(&path, b"keep me").unwrap();
+    assert!(matches!(ZipWriter::check_output(&path), Err(Error::OutputExists(_))));
+    assert_eq!(listing(dir.path()), ["b.zip", "b.zip.partial"]);
+    assert!(ZipWriter::check_output(&dir.path().join("missing").join("b.zip")).is_err());
+}
