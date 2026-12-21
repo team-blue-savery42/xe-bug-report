@@ -1,5 +1,6 @@
-# The Windows source paths of this tool, in table order; replace with the
-# `xe-bug-report --list --full` output of the first Windows CI run.
+# The Windows source paths of this tool (`xe-bug-report --list --full`). tests/bundle_windows.rs
+# checks both ways on the Windows CI runner: every row it lists is here, and every path here is a
+# row, except rows whose tool the runner lacks. Add a path here when adding a Windows source.
 xpu-smi/version.txt
 system/os.txt
 system/systeminfo.txt
