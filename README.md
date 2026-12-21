@@ -471,9 +471,10 @@ The profile of a source is the smallest profile that includes it.
 | `full` | `--full` | `default` plus large or slow sources: the GuC log, the system log, the full `clinfo` dump, the memory limits and the crash reports of GPU runtime crashes on Linux; the display class registry, `dxdiag` and the raw System event log on Windows. |
 
 Large captures are opt-in. A source that can grow past 1 MiB is in `full`, or is cut to its last
-(or first) 1 MiB in the smaller profiles, with two exceptions kept in every profile because they
-are the evidence of a crash or hang: the kernel logs and the device coredumps and i915 error state
-(which exist only after a hang). `--trace` and `--attach` add their files only when given.
+(or first) 1 MiB in the smaller profiles, with three exceptions kept in every profile: the kernel
+logs and the device coredumps and i915 error state (which exist only after a hang), the evidence of
+a crash or hang; and the files `xpu-smi` writes into an output directory (the management controller,
+crash and RAS logs), capped at 64 MiB each. `--trace` and `--attach` add their files only when given.
 
 `--minimal` and `--full` cannot be combined. `--list` prints the sources the chosen options would
 collect.
@@ -1548,26 +1549,33 @@ unzip -p bundle.zip manifest.json | jq -r '.sources[] | select(.status != "colle
 
 A GPU problem often comes with a hung driver, and a hung read must not hang the collection.
 
-- Every file read runs on a helper thread with a limit (5 seconds). Every child process has a time
-  limit of its own (10 seconds by default; longer for the slow sources) and is killed with its whole
-  process group (Linux) or job object (Windows) at the limit.
-- Sources are grouped: the sources of one GPU form a group; on Linux the user-mode tools
-  (`vulkaninfo`, `eglinfo`, `clinfo`, `vainfo`, ...) form another, the scan for processes that hold
-  the GPU open, the DRM master lookup and the activity sample a third and the reading of the user's
-  home and working directory files a fourth, because those open the render node, read driver
-  statistics or may stall on a network file system; all the others (host files, other host tools)
+- Every file read runs on a helper thread with a limit (5 seconds), except a few reads that can
+  take longer (the `--nvm` flash copy, the `--trace` file and the kernel trace buffers among them),
+  which are bounded by their row's time limit instead. Every child process has a time limit of its
+  own (10 seconds by default; longer for the slow sources) and is killed with its whole process
+  group (Linux) or job object (Windows) at the limit.
+- Sources are grouped: the live reads of one GPU form a group, and its saved dumps, its telemetry
+  and crash-log regions and its `--nvm` copy one each; the Level Zero checks and the OpenCL compile
+  check form one; on Linux the user-mode tools (`vulkaninfo`, `eglinfo`, `clinfo`, `vainfo`, ...)
+  form another, the scan for processes that hold the GPU open, the DRM master lookup and the
+  activity sample a third and the reading of the user's home and working directory files a fourth,
+  because those open the render node, read driver statistics or may stall on a network file system;
+  `--probe`, `igsc`, the BMC tools, the kernel trace buffers and the `--trace` rows have one each, as
+  does each `--pid` process and each `--attach` path; all the others (host files, other host tools)
   form the last. When one read in a group does not return in time, the helper is abandoned, that
   source is recorded as `timed_out`, and the remaining sources of the group are skipped with `an
-  earlier read in this group did not return within 5 s` instead of hanging too. A child process that runs into its time limit does the same for its
-  group, except in the shared host group. Sources of other groups are collected normally.
+  earlier read in this group did not return within 5 s` instead of hanging too. A child process that
+  runs into its time limit does the same for its group, except in the shared host group. Sources of
+  other groups are collected normally.
 - A GPU that has stopped answering fails fast, not slowly: after 3 reads in a row of one GPU's group
   that fail with an I/O error (`EIO`, `ETIMEDOUT`, `ENXIO`, or `ENODEV` from a sysfs attribute),
   the rest of that GPU's group is skipped with `the device stopped answering: 3 reads failed with
   I/O errors`. A read that succeeds starts the count again; `ENODEV` from a driver file for
   hardware the GPU does not have (the eDP files of a GPU without eDP) is not counted; the host and
-  tool groups are not affected. The device coredumps and the i915 error state in `dumps/<dev>/` and
-  the firmware crash logs are saved data, not reads of the hardware, and have groups of their own,
-  so they are still collected. Linux only.
+  tool groups are not affected. The device coredumps and the i915 error state in `dumps/<dev>/` are
+  saved data, not reads of the hardware, and have a group of their own, so they are still collected.
+  The firmware crash logs have a group of their own too, but they are read through the driver, so
+  the GPU-state check skips them on a GPU that failed or has no driver. Linux only.
 - `--timeout` bounds the whole run (default 600 seconds, `0` disables it). When it is reached, the
   remaining sources are recorded as `skipped` ("collector deadline reached") and the archive is still
   finished and written.

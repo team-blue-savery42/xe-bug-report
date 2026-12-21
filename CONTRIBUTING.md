@@ -18,8 +18,8 @@ shellcheck scripts/*.sh
 ## Code
 
 - Every file starts with `SPDX-License-Identifier: MIT`.
-- `unsafe` is denied crate-wide. Only `src/sys/unix.rs` and `src/sys/windows.rs` allow it, and
-  every block has a `// SAFETY:` comment.
+- `unsafe` is denied crate-wide. Only the modules under `src/sys/` allow it, and every block has a
+  `// SAFETY:` comment.
 - No `unwrap` or `expect` outside tests. Input from the kernel, tools and file names never causes a
   panic. OS strings are converted lossily.
 - Every read and child process goes through the bounded helpers in `procio` and the `Guard`.
