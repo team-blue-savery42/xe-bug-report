@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MIT
+# Proposed (not implemented): named use-case profiles on top of today's size tiers.
+direction: right
+
+today: "Today" {
+  direction: down
+  tiers: "Size tiers, nested\nminimal  ⊂  default  ⊂  full" 
+  flags: "Opt-in flags\n--nvm, --probe, --trace, --pid,\n--attach, --since\n(--samples: 5 by default, 0 with --minimal)"
+  rows: "Each row: one profile tier" {shape: page}
+}
+
+proposed: "Proposed: --profile <name>" {
+  direction: down
+  preset: "Preset = base tier\n+ flags it implies\n+ use-case tags it adds"
+  tags: "Rows carry use-case tags,\nfrom the map that already\ngenerates docs/use-cases.md" {shape: page}
+  select: "Selected rows =\nrows within the tier\n∪ rows with a preset tag\n− rows the preset excludes"
+  preset -> select
+  tags -> select
+}
+
+examples: "Example presets" {
+  grid-columns: 1
+  firmware: "firmware / oem\ndefault + --nvm, igsc, PMT crash log and\ntelemetry, management controller, SMBIOS,\nBMC; root expected"
+  hang: "hang\ndefault + GuC log, devcoredumps, tracefs,\nkernel log window, DRM clients;\n--trace offered, --probe still explicit"
+  compute: "compute\nminimal + Level Zero, OpenCL and SYCL checks,\nruntime libraries, compiler, metrics"
+  share: "share\nminimal, for public trackers: drops rows that\nname programs or repositories"
+}
+
+rules: "Invariants" {
+  shape: page
+  label: "Invariants\npresets never turn redaction off,\nnever bypass the GPU-state or access gates,\nand are shown by --list --profile <name>;\nthe manifest records the preset"
+}
+
+today -> proposed: "keeps tiers as\nthe base"
+proposed.preset -> examples
+proposed -> rules {style.stroke-dash: 3}

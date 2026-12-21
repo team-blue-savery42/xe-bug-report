@@ -48,6 +48,8 @@ shellcheck scripts/*.sh
   `cargo test --release --locked redact -- --ignored`.
 - Coverage: `cargo llvm-cov --all-features` (needs `llvm-tools-preview` and `cargo-llvm-cov`). CI
   reports it in the run summary of `coverage.yml` and on Codecov.
+- Architecture diagrams: the D2 sources in `docs/architecture/` are rendered to SVG with
+  `scripts/diagrams.sh` (needs `d2`); commit the SVGs with the source change.
 - Static analysis: `quality.yml` runs SonarQube Cloud (Clippy rules, complexity, duplication), which
   feeds the maintainability badge; settings are in `sonar-project.properties`.
 - The MSRV badge in `README.md` must match `rust-version`; a test checks it.

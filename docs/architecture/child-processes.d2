@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: MIT
+# How a program is found and started (procio/), and the GPU-library children.
+direction: down
+
+lookup: "Which file runs: procio::find_in_path" {
+  direction: down
+  builtin: "Ships with Windows?\n(13 names: reg, wevtutil,\npowershell, pnputil, ...)"
+  sys32: "yes: System32 only\n(GetSystemDirectoryW)"
+  tools: "no: [tools] entry\nin the config file?"
+  search: "[search] directories\nof the config file"
+  path: "PATH, absolute entries only;\nnever the current directory"
+  builtin -> sys32
+  builtin -> tools
+  tools -> search: "no"
+  search -> path: "not there"
+}
+
+config: "Config file: used only when trusted\nowner: the user, root or the sudo user\n(Windows: user, Administrators, SYSTEM,\nTrustedInstaller); nobody else may write it\n(Unix mode bits / Windows access list)" {shape: page}
+config -> lookup.tools
+config -> lookup.search
+
+guard: "Who bounds the start\n(it can block on a hung filesystem)\ntable rows: Guard::bounded_for(limit + 3 s)\nbuiltins: the builtin's own limit\nset-up children: their own guard;\n--trace recorders: only the backstop"
+
+run: "procio::run_child" {
+  direction: down
+  common: "Fixed argv, no shell\nstdin: null\nstdout + stderr: one pipe, size-capped\nLC_ALL=C (+ per-child variables)"
+  linux: "Linux\nown process group, core dumps off,\nSIGCHLD reset; killpg at the limit,\nreap bounded at 2 s"
+  windows: "Windows\nkill-on-close job object, no window,\nOEM code page converted to UTF-8;\nelevated: .NET profiler and start-up\nhook variables removed, PowerShell\nmodules from System32 and Program Files"
+  outdir: "{outdir}: private temp dir for tools\nthat write files: mode 0700 /\nprotected access list; removed after"
+}
+
+lookup -> run: "argv[0]: the name as written;\nfull path for config-file tools"
+guard -> run
+
+self: "Self-children: the same executable,\nstarted with an internal argument" {
+  direction: down
+  why: "The collector links no GPU library. Level Zero and OpenCL\nare loaded only in a child (dlopen / LoadLibraryExW)"
+  list: "Level Zero enumeration 15 s, metrics 20 s, compile 30 s\nOpenCL compile 30 s, OpenCL listing 15 s (Windows)\n--probe memory fill 10 s (Linux; the only submitted work)"
+  exit: "Every child ends with _exit / TerminateProcess:\ndriver exit handlers can hang on a wedged GPU.\nOnly the probe, with nothing left on the GPU, exits normally"
+}
+
+run -> self: "started from builtins"

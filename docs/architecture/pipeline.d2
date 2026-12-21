@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: MIT
+# What the collector does with one source row (bundle/collect.rs).
+direction: down
+
+row: "Source row\nrel_path, Spec, profile, gate,\ngroup, touch, caps, why" {shape: page}
+
+checks: "Checks, in order" {
+  direction: right
+  deadline: "--timeout\ndeadline passed?"
+  ident: "Identifying (DMI serials,\nraw .evtx), redaction on?"
+  gpu: "Gate refuses its touch?\n(Linux; failed GPU, ...)"
+  tool: "Needs xpu-smi,\nnot found?"
+  avail: "available() probe false?\n(privilege or feature)"
+  deadline -> ident -> gpu -> tool -> avail: "no"
+}
+
+skipped: "skipped: the manifest records the reason,\nthe access it needs, or the GPU and log line" {shape: oval}
+
+flush: "Flush the archive to disk before the first\nsource that opens every GPU, --nvm and --probe"
+
+run: "Run by kind on a helper thread: files 5 s per read, others the row's timeout" {
+  grid-columns: 5
+  file: "File"
+  tree: "Tree\nglob, no symlinks"
+  command: "Command\nchild process"
+  xpusmi: "XpuSmi\nchild process"
+  builtin: "Builtin\nparser in code"
+}
+
+timed: "timed_out; the group opens\n(not for builtins or host children)" {shape: oval}
+
+deliver: "Deliver" {
+  direction: right
+  keep: "keep_lines\nfilter"
+  cap: "size cap, head or tail;\ncut partial line"
+  redact: "redaction: text rules,\nJSON by key"
+  keep -> cap -> redact
+}
+
+entry: "zip entry + manifest record\nstatus, reason, gate, via, exit code, elapsed" {shape: page}
+
+row -> checks.deadline
+checks -> skipped: "any yes"
+checks.avail -> flush: "no"
+flush -> run
+run -> timed: "limit missed"
+run -> deliver.keep: "collected, truncated or failed"
+deliver.redact -> entry

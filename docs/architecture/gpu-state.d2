@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# GPU states of the Linux gate (sources/linux/gpu_state.rs). A state only gets worse during a run;
+# ranking, worst first: other driver, failed, without driver, wedged, ok.
+direction: right
+
+ok: "ok\nnothing in the kernel log against it"
+wedged: "wedged\ndriver gave up and blocks work,\nor survivability mode"
+nodrv: "without driver\nlog: probe with driver xe/i915 failed"
+failed: "failed\nGT or PCIe link not answering, PCI recovery\nunfinished, PCODE timeout, config space\nall ones, or a state read timed out"
+other: "other driver\nbound to e.g. vfio-pci\n(from the binding)"
+
+ok -> wedged: "log line"
+ok -> nodrv: "log line"
+wedged -> nodrv: "log line"
+ok -> failed: "log line or\nconfig-space check"
+wedged -> failed
+nodrv -> failed

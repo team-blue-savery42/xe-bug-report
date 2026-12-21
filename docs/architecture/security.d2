@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: MIT
+# Trust boundaries: what the tool protects, from whom, and with which control.
+direction: right
+
+others: "Other local users\nmay write PATH directories,\ntheir own environment, /tmp" {shape: person}
+
+tool: "xe-bug-report\noften root or elevated;\nnever asks for more" {shape: hexagon}
+
+host: "Host and GPU\nkernel, driver, firmware, hardware" {shape: cylinder}
+
+recipients: "Bundle recipients\npublic bug trackers, vendors" {shape: person}
+
+c1: "Privilege boundary" {
+  a: "absolute PATH entries only; Windows tools from System32"
+  b: "config file only when its owner and writers are trusted"
+  c: "elevated Windows runs: no .NET hooks, no user PowerShell modules"
+  d: "private temp dirs (0700 / protected access list)"
+  e: "tool output and file names are data: lossy, bounded, never panic"
+}
+
+c2: "Host-safety boundary" {
+  a: "read-only interfaces: debugfs allowlist + denylist, no symlinks"
+  b: "closed request sets: drm-ras netlink, igsc read-only commands"
+  c: "GPU-state gate: failed GPUs not touched; wedged ones not with panic_on_warn=1"
+  d: "every read and child bounded in time and size"
+  e: "GPU work only with --probe; trace only with --trace; metrics check opens and closes a stream"
+}
+
+c3: "Privacy boundary" {
+  a: "redaction on by default: serials, UUIDs, host, users, addresses"
+  b: "never collected: monitor and battery serials, env outside an allowlist, credential URLs"
+  c: "identifying rows (DMI serials, raw .evtx): withheld unless --no-redact"
+  d: "PCIe DSN blanked in the raw dump; serial rule in lspci -vvv\nmanifest records every rule, skip and reason"
+}
+
+others -> c1 -> tool: "tries to influence"
+tool -> c2 -> host: "reads"
+tool -> c3 -> recipients: "the bundle"
