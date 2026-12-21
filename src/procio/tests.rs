@@ -302,3 +302,25 @@ fn windows_tools_come_from_the_system_directory() {
         assert_eq!(windows_tool(other), None, "{other}");
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn elevated_children_lose_code_loading_variables() {
+    let cmd = crate::sys::windows::system_directory().unwrap().join("cmd.exe");
+    let argv = vec![
+        cmd.to_string_lossy().into_owned(),
+        "/d".to_owned(),
+        "/c".to_owned(),
+        "echo [%COR_PROFILER%] [%PSModulePath%]".to_owned(),
+    ];
+    let result =
+        run_child_with_env(&argv, &[("COR_PROFILER", "marker")], Duration::from_secs(30), Bytes::kib(64));
+    assert_eq!(result.outcome, ChildOutcome::Exited(0));
+    let text = String::from_utf8_lossy(&result.output).into_owned();
+    if crate::sys::windows::is_elevated() {
+        assert!(text.contains("[%COR_PROFILER%]"), "{text}");
+        assert!(text.to_ascii_lowercase().contains(r"\windowspowershell\v1.0\modules]"), "{text}");
+    } else {
+        assert!(text.contains("[marker]"), "{text}");
+    }
+}

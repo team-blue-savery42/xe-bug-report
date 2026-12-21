@@ -30,9 +30,46 @@ const FLAG_SEQUENTIAL_SCAN: u32 = 0x0800_0000;
 /// Longest wait for the last bytes after the child ended; a surviving descendant may keep writing.
 pub(super) const EOF_GRACE: Option<Duration> = Some(Duration::from_secs(1));
 
+/// Variables that make a .NET program, `powershell.exe` among them, load a profiler or start-up
+/// DLL named in them.
+const CODE_LOADING_VARIABLES: [&str; 11] = [
+    "COR_ENABLE_PROFILING",
+    "COR_PROFILER",
+    "COR_PROFILER_PATH",
+    "COR_PROFILER_PATH_32",
+    "COR_PROFILER_PATH_64",
+    "CORECLR_ENABLE_PROFILING",
+    "CORECLR_PROFILER",
+    "CORECLR_PROFILER_PATH",
+    "CORECLR_PROFILER_PATH_32",
+    "CORECLR_PROFILER_PATH_64",
+    "DOTNET_STARTUP_HOOKS",
+];
+
+/// Where PowerShell's own modules are, below the system directory.
+const POWERSHELL_MODULES: &str = r"WindowsPowerShell\v1.0\Modules";
+
 /// No console window, and the default PATHEXT-resolved path is passed in by the caller.
+///
+/// In an elevated run the child also loses [`CODE_LOADING_VARIABLES`], and `PSModulePath` names
+/// PowerShell's own modules only (PowerShell adds `Program Files\WindowsPowerShell\Modules`, which
+/// only administrators may change, but not the user's Documents folder). An elevated process takes the user's environment variables from
+/// the profile, which programs that are not elevated may change: they could otherwise load their
+/// code into the elevated children, or put their module in place of one a script uses.
 pub(super) fn configure(cmd: &mut Command, _program: &str) {
     cmd.creation_flags(CREATE_NO_WINDOW);
+    if elevated() {
+        for name in CODE_LOADING_VARIABLES {
+            cmd.env_remove(name);
+        }
+        cmd.env("PSModulePath", system_directory().join(POWERSHELL_MODULES));
+    }
+}
+
+/// Whether this process is elevated, read once.
+fn elevated() -> bool {
+    static ELEVATED: OnceLock<bool> = OnceLock::new();
+    *ELEVATED.get_or_init(sys::windows::is_elevated)
 }
 
 /// The kill-on-close job the child was assigned to, if one could be set up.
