@@ -9,6 +9,9 @@ use std::time::Duration;
 use crate::pci::PciAddress;
 use crate::units::Bytes;
 
+/// The bounded-read types of the [`Reader`] contract, defined with the reads in [`crate::procio`].
+pub use crate::procio::{Keep, ReadOutcome, ReadResult};
+
 /// How much to collect; a source is included when the selected profile is at least its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub enum Profile {
@@ -201,16 +204,6 @@ impl Content {
     }
 }
 
-/// Which end of an over-long file to keep.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Keep {
-    /// The first `max_bytes`.
-    #[default]
-    Head,
-    /// The last `max_bytes`.
-    Tail,
-}
-
 /// What happened to a source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Status {
@@ -238,33 +231,6 @@ impl Status {
             Status::Failed => "failed",
         }
     }
-}
-
-/// How a file read ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ReadOutcome {
-    /// `data` holds the contents (possibly truncated).
-    Read,
-    /// Permission denied (EACCES, EPERM, ERROR_ACCESS_DENIED).
-    Denied,
-    /// No such file.
-    Missing,
-    /// Any other error; `error` says which.
-    #[default]
-    Failed,
-}
-
-/// The result of a bounded file read.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ReadResult {
-    pub outcome: ReadOutcome,
-    pub data: Vec<u8>,
-    /// The file was larger than the cap.
-    pub truncated: bool,
-    /// OS error text when `outcome != Read`.
-    pub error: String,
-    /// The OS error number behind `error`, when there is one.
-    pub os_error: Option<i32>,
 }
 
 /// Bounded, hang-safe file reads handed to builtins. Implemented by the collector over `Guard`.

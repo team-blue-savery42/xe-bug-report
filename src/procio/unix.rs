@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::Duration;
 
+use super::{Keep, ReadOutcome, ReadResult};
 use super::{capacity, read_stream};
-use crate::bundle::source::{Keep, ReadOutcome, ReadResult};
 use crate::sys;
 use crate::units::Bytes;
 

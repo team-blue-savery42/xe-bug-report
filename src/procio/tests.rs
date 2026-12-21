@@ -324,3 +324,21 @@ fn elevated_children_lose_code_loading_variables() {
         assert!(text.contains("[marker]"), "{text}");
     }
 }
+
+#[test]
+fn device_io_errors_are_failed_reads_with_the_unix_errnos() {
+    let failed = |code: i32| ReadResult { os_error: Some(code), ..ReadResult::default() };
+    #[cfg(unix)]
+    {
+        use crate::sys::unix::{EIO, ENODEV, ENXIO, ETIMEDOUT};
+        for code in [EIO, ETIMEDOUT, ENXIO] {
+            assert!(failed(code).is_device_io_error(false), "{code}");
+        }
+        assert!(!failed(ENODEV).is_device_io_error(false));
+        assert!(failed(ENODEV).is_device_io_error(true));
+        let denied = ReadResult { outcome: ReadOutcome::Denied, ..failed(EIO) };
+        assert!(!denied.is_device_io_error(true));
+    }
+    assert!(!failed(13).is_device_io_error(true));
+    assert!(!ReadResult::default().is_device_io_error(true));
+}

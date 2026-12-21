@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Bounded child processes, bounded file reads, private temp directories and PATH lookup.
 
+mod read;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
@@ -18,8 +19,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::bundle::source::{Keep, ReadOutcome, ReadResult};
 use crate::units::Bytes;
+
+pub use read::{Keep, ReadOutcome, ReadResult};
 
 /// Size of one read from a pipe or file.
 const IO_CHUNK: usize = 64 * 1024;

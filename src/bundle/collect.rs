@@ -413,25 +413,6 @@ fn hang_outcome(hang: Hang, limit: Duration, partial: bool, open_reason: Option<
 /// gone or wedged, and every further read would fail the same way.
 const IO_ERROR_LIMIT: u32 = 3;
 
-/// Whether a read failed the way a device that stopped answering does. Unix errnos only: the same
-/// numbers mean other things in Windows error codes.
-///
-/// `ENODEV` counts only when `enodev` is set. The collector's own reads are sysfs attributes,
-/// where it means the device is gone. The builtins also read driver files for hardware the device
-/// lacks (the eDP and PSR files of a GPU without eDP), which answer `ENODEV` on a healthy GPU.
-#[cfg(unix)]
-#[must_use]
-fn is_device_io_error(os_error: Option<i32>, enodev: bool) -> bool {
-    use crate::sys::unix::{EIO, ENODEV, ENXIO, ETIMEDOUT};
-    os_error.is_some_and(|code| matches!(code, EIO | ETIMEDOUT | ENXIO) || (enodev && code == ENODEV))
-}
-
-#[cfg(not(unix))]
-#[must_use]
-fn is_device_io_error(_os_error: Option<i32>, _enodev: bool) -> bool {
-    false
-}
-
 /// Counts the consecutive reads of each device group that failed with an I/O error and opens the
 /// group at [`IO_ERROR_LIMIT`]; a read that succeeds starts the count again. Shared between the collector and the readers of the builtins, which read on
 /// helper threads.
@@ -452,8 +433,13 @@ impl IoErrors {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Counts `read` when it is a device I/O error of a `device:` group (see [`is_device_io_error`]
-    /// for `enodev`); opens the group at the limit.
+    /// Counts `read` when it is a device I/O error of a `device:` group; opens the group at the
+    /// limit.
+    ///
+    /// `ENODEV` counts only when `enodev` is set. The collector's own reads are sysfs attributes,
+    /// where it means the device is gone. The builtins also read driver files for hardware the
+    /// device lacks (the eDP and PSR files of a GPU without eDP), which answer `ENODEV` on a
+    /// healthy GPU.
     fn note(&self, guard: &Guard, group: &str, read: &ReadResult, enodev: bool) {
         if !group.starts_with("device:") {
             return;
@@ -462,7 +448,7 @@ impl IoErrors {
             self.lock().counts.remove(group);
             return;
         }
-        if read.outcome != ReadOutcome::Failed || !is_device_io_error(read.os_error, enodev) {
+        if !read.is_device_io_error(enodev) {
             return;
         }
         let mut state = self.lock();
