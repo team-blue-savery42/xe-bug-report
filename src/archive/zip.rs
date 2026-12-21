@@ -138,6 +138,14 @@ impl ZipWriter {
         })
     }
 
+    /// Whether `path` can take an archive, without writing one: [`ZipWriter::create`], whose
+    /// `.partial` file is removed again at once. For a caller with slow work before the archive is
+    /// created, so that an existing or unwritable output fails first. A file that appears at `path`
+    /// later still makes [`ZipWriter::create`] fail as usual.
+    pub fn check_output(path: &Path) -> Result<(), Error> {
+        Self::create(path).map(drop)
+    }
+
     fn write_failed(&self, source: io::Error) -> Error {
         Error::WriteFailed { path: self.path.clone(), source }
     }

@@ -9,6 +9,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+use xe_bug_report::archive::zip::ZipWriter;
 use xe_bug_report::bundle::collect::remove_outstanding_temp_dirs;
 use xe_bug_report::bundle::manifest::json_text;
 use xe_bug_report::bundle::source::{GateHandle, TraceRecording};
@@ -309,6 +310,13 @@ fn run(args: &Args) -> i32 {
     }
     let inspect = |path: &Path| std::fs::metadata(path).map(drop).map_err(|error| error.to_string());
     if let Err(error) = cli::check_attachments(&args.attachments, inspect) {
+        return fail(args.json, &error.to_string());
+    }
+    // The GPU-state detection and a `--trace` recording take time, and a trace over the archive
+    // limit is copied next to the output: an output that cannot be written fails before both.
+    if !args.list
+        && let Err(error) = ZipWriter::check_output(&output)
+    {
         return fail(args.json, &error.to_string());
     }
     let (_trace_dir, trace) = trace_for(args, &output);
