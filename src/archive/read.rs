@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! A zip reader for bundles: the central directory, and one entry at a time, stored or deflated,
-//! with a size cap. It reads what [`super::zip::ZipWriter`] writes and plain zip in general; zip64,
-//! encryption and other methods are refused, entry by entry.
+//! with a size cap. It reads what [`super::zip::ZipWriter`] writes and plain zip in general. A zip64
+//! archive is refused when opened; an entry that is encrypted, needs zip64 or uses another method
+//! is refused when read.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -24,6 +25,10 @@ const METHOD_DEFLATED: u16 = 8;
 const FLAG_ENCRYPTED: u16 = 0x0001;
 /// Largest central directory read.
 const DIRECTORY_MAX: usize = 64 * 1024 * 1024;
+/// A 16-bit count of this value means the real one is in a zip64 record.
+const ZIP64_COUNT: u16 = 0xFFFF;
+/// A 32-bit size or offset of this value means the real one is in a zip64 record.
+const ZIP64_VALUE: u32 = 0xFFFF_FFFF;
 
 /// One entry of the central directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,9 +73,13 @@ impl ZipReader {
             .rev()
             .find(|&at| u32_at(&tail, at) == END_RECORD_SIGNATURE)
             .ok_or_else(|| format!("{shown}: not a zip archive (no end of central directory)"))?;
-        let count = usize::from(u16_at(&tail, end + 10));
-        let directory_size = u32_at(&tail, end + 12) as usize;
-        let directory_offset = u64::from(u32_at(&tail, end + 16));
+        let (count, directory_size, directory_offset) =
+            (u16_at(&tail, end + 10), u32_at(&tail, end + 12), u32_at(&tail, end + 16));
+        if count == ZIP64_COUNT || directory_size == ZIP64_VALUE || directory_offset == ZIP64_VALUE {
+            return Err(format!("{shown}: zip64 archives are not supported"));
+        }
+        let (count, directory_size, directory_offset) =
+            (usize::from(count), directory_size as usize, u64::from(directory_offset));
         if directory_size > DIRECTORY_MAX {
             return Err(format!("{shown}: central directory too large"));
         }
@@ -117,6 +126,9 @@ impl ZipReader {
         let shown = format!("{}: {name}", self.path.display());
         if entry.flags & FLAG_ENCRYPTED != 0 {
             return Err(format!("{shown}: encrypted"));
+        }
+        if [entry.compressed, entry.size, entry.local_offset].contains(&u64::from(ZIP64_VALUE)) {
+            return Err(format!("{shown}: zip64 entries are not supported"));
         }
         let mut header = [0; LOCAL_HEADER_SIZE];
         self.file
