@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Safe wrappers over the few `windows-sys` calls xe-bug-report needs: job objects, token
-//! elevation, the OEM code page and a console Ctrl+C handler. Every `unsafe` block carries a `// SAFETY:` comment.
+//! elevation and user, file owners and access lists, the OEM code page and a console Ctrl+C
+//! handler. Every `unsafe` block carries a `// SAFETY:` comment.
 #![allow(unsafe_code)]
 
 use std::io;
@@ -13,10 +14,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
 use windows_sys::Win32::Globalization::{GetOEMCP, MultiByteToWideChar};
 use windows_sys::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW,
+    SDDL_REVISION_1, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::{
-    GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+    ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, GetAce, GetTokenInformation,
+    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_ELEVATION,
+    TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
 use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
@@ -156,15 +160,20 @@ pub fn exit_immediately(code: i32) -> ! {
     std::process::abort()
 }
 
-/// Whether the process token is elevated (`TokenElevation`).
-pub fn is_elevated() -> bool {
+/// The process token, opened for queries; None when it cannot be opened.
+fn process_token() -> Option<HANDLE> {
     let mut token: HANDLE = std::ptr::null_mut();
     // SAFETY: GetCurrentProcess returns a pseudo handle that needs no closing; `token` is a valid
     // out pointer.
     let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
-    if opened == 0 {
+    (opened != 0).then_some(token)
+}
+
+/// Whether the process token is elevated (`TokenElevation`).
+pub fn is_elevated() -> bool {
+    let Some(token) = process_token() else {
         return false;
-    }
+    };
     let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
     let mut returned = 0u32;
     // SAFETY: `token` is a live token handle with TOKEN_QUERY access; `elevation` is a valid
@@ -183,6 +192,149 @@ pub fn is_elevated() -> bool {
         CloseHandle(token);
     }
     ok != 0 && elevation.TokenIsElevated != 0
+}
+
+/// The SID of the user the process runs as (`TokenUser`), as a string such as `S-1-5-21-...`.
+/// An elevated process has the same user as the prompt it was started from.
+#[must_use]
+pub fn current_user_sid() -> Option<String> {
+    let token = process_token()?;
+    let mut needed = 0u32;
+    // SAFETY: `token` is a live token handle with TOKEN_QUERY access; a null buffer of size 0 asks
+    // for the required size, written to `needed`.
+    unsafe {
+        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &raw mut needed);
+    }
+    // u64 elements keep the buffer aligned for TOKEN_USER and the SID it points into.
+    let mut buffer = vec![0u64; (needed as usize).div_ceil(8).max(1)];
+    let size = u32::try_from(buffer.len() * 8).unwrap_or(0);
+    // SAFETY: `buffer` holds `size` writable bytes, aligned for TOKEN_USER; `needed` is a valid
+    // out pointer.
+    let ok =
+        unsafe { GetTokenInformation(token, TokenUser, buffer.as_mut_ptr().cast(), size, &raw mut needed) };
+    // SAFETY: `token` was opened by process_token and is closed exactly once.
+    unsafe {
+        CloseHandle(token);
+    }
+    if ok == 0 {
+        return None;
+    }
+    // SAFETY: the call succeeded, so `buffer` starts with a TOKEN_USER whose SID points into it.
+    let sid = unsafe { (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+    sid_string(sid)
+}
+
+/// The string form of `sid` (`ConvertSidToStringSidW`); None when it cannot be converted.
+fn sid_string(sid: PSID) -> Option<String> {
+    if sid.is_null() {
+        return None;
+    }
+    let mut text: *mut u16 = std::ptr::null_mut();
+    // SAFETY: `sid` points to a valid SID owned by the caller; `text` is a valid out pointer.
+    if unsafe { ConvertSidToStringSidW(sid, &raw mut text) } == 0 {
+        return None;
+    }
+    // A SID string is short; the bound only guards against a missing terminator.
+    let mut len = 0;
+    // SAFETY: on success `text` is a NUL-terminated UTF-16 string allocated with LocalAlloc, so
+    // every unit up to the terminator is readable.
+    while len < SID_STRING_MAX && unsafe { *text.add(len) } != 0 {
+        len += 1;
+    }
+    // SAFETY: `text` is valid for `len` units, counted above.
+    let result = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, len) });
+    // SAFETY: `text` was allocated by ConvertSidToStringSidW and is freed exactly once.
+    unsafe {
+        LocalFree(text.cast());
+    }
+    Some(result)
+}
+
+/// Longest SID string read (a SID has at most 15 sub-authorities of 10 digits each).
+const SID_STRING_MAX: usize = 256;
+
+/// One entry of an access list: the trustee's SID string, the ACE type and flags, and the access
+/// mask. Entries of a type other than access allowed or denied (and their callback forms) have an
+/// empty SID and mask 0.
+pub type AceEntry = (String, u8, u8, u32);
+
+/// `ACCESS_ALLOWED_ACE_TYPE`, `ACCESS_DENIED_ACE_TYPE` and their callback forms, which share the
+/// layout of `ACCESS_ALLOWED_ACE`.
+const SIMPLE_ACE_TYPES: [u8; 4] = [0, 1, 9, 10];
+
+/// The owner SID and the access list (DACL) of the file `path`. The list is None when the file has
+/// no DACL, which gives everyone full access.
+///
+/// # Errors
+///
+/// The OS error when the security information cannot be read, or an error when the owner cannot
+/// be converted to a string.
+pub fn file_owner_and_dacl(path: &Path) -> io::Result<(String, Option<Vec<AceEntry>>)> {
+    let wide = wide_nul(path)?;
+    let mut owner: PSID = std::ptr::null_mut();
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: `wide` is NUL-terminated; the out pointers are valid; owner and DACL point into the
+    // descriptor, which is freed below.
+    let status = unsafe {
+        GetNamedSecurityInfoW(
+            wide.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &raw mut owner,
+            std::ptr::null_mut(),
+            &raw mut dacl,
+            std::ptr::null_mut(),
+            &raw mut descriptor,
+        )
+    };
+    if status != 0 {
+        return Err(io::Error::from_raw_os_error(status.cast_signed()));
+    }
+    let owner = sid_string(owner);
+    let entries = (!dacl.is_null()).then(|| dacl_entries(dacl));
+    // SAFETY: `descriptor` was allocated by GetNamedSecurityInfoW and is freed exactly once; owner
+    // and DACL are not used after this.
+    unsafe {
+        LocalFree(descriptor);
+    }
+    let owner = owner.ok_or_else(|| io::Error::other("the owner cannot be read"))?;
+    Ok((owner, entries))
+}
+
+/// The entries of the access list `dacl`.
+fn dacl_entries(dacl: *mut ACL) -> Vec<AceEntry> {
+    // SAFETY: `dacl` is a valid ACL returned by GetNamedSecurityInfoW.
+    let count = unsafe { (*dacl).AceCount };
+    let mut out = Vec::with_capacity(usize::from(count));
+    for index in 0..u32::from(count) {
+        let mut ace: *mut core::ffi::c_void = std::ptr::null_mut();
+        // SAFETY: `index` is below the ACL's entry count; `ace` is a valid out pointer.
+        if unsafe { GetAce(dacl, index, &raw mut ace) } == 0 || ace.is_null() {
+            continue;
+        }
+        // SAFETY: every ACE starts with an ACE_HEADER.
+        let header = unsafe { *ace.cast::<ACE_HEADER>() };
+        if !SIMPLE_ACE_TYPES.contains(&header.AceType) {
+            out.push((String::new(), header.AceType, header.AceFlags, 0));
+            continue;
+        }
+        let ace = ace.cast::<ACCESS_ALLOWED_ACE>();
+        // SAFETY: these types have the ACCESS_ALLOWED_ACE layout; the SID starts at `SidStart`.
+        let (mask, sid) = unsafe { ((*ace).Mask, (&raw mut (*ace).SidStart).cast::<core::ffi::c_void>()) };
+        out.push((sid_string(sid).unwrap_or_default(), header.AceType, header.AceFlags, mask));
+    }
+    out
+}
+
+/// `path` as a NUL-terminated UTF-16 string; `InvalidInput` when it holds a NUL.
+fn wide_nul(path: &Path) -> io::Result<Vec<u16>> {
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if wide.contains(&0) {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    wide.push(0);
+    Ok(wide)
 }
 
 /// Decodes `bytes` from the OEM code page (`GetOEMCP` + `MultiByteToWideChar`) into UTF-8;
@@ -223,11 +375,7 @@ const PRIVATE_DIR_SDDL: &str = "D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;BA)(A;OICI;FA;;;
 /// the descriptor cannot be built the directory is not created. An existing `path` is an
 /// `AlreadyExists` error.
 pub fn create_private_dir(path: &Path) -> io::Result<()> {
-    let mut wide_path: Vec<u16> = path.as_os_str().encode_wide().collect();
-    if wide_path.contains(&0) {
-        return Err(io::Error::from(io::ErrorKind::InvalidInput));
-    }
-    wide_path.push(0);
+    let wide_path = wide_nul(path)?;
     let sddl: Vec<u16> = PRIVATE_DIR_SDDL.encode_utf16().chain(std::iter::once(0)).collect();
 
     let mut descriptor: *mut core::ffi::c_void = std::ptr::null_mut();

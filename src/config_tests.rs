@@ -117,6 +117,40 @@ fn files_others_may_change_are_not_trusted() {
     assert!(trust_problem(0o644, 1001, 1000, Some(1001)).is_some());
 }
 
+#[test]
+fn windows_files_others_may_change_are_not_trusted() {
+    const USER: &str = "S-1-5-21-1-2-3-1001";
+    const OTHER: &str = "S-1-5-21-1-2-3-1002";
+    const USERS: &str = "S-1-5-32-545";
+    const ADMINS: &str = "S-1-5-32-544";
+    const FULL: u32 = 0x1F_01FF;
+    const READ: u32 = 0x12_0089;
+    let ace = |sid: &str, kind: u8, flags: u8, mask: u32| (sid.to_owned(), kind, flags, mask);
+    // A file in the profile: SYSTEM, Administrators and the user have full control.
+    let profile = [ace("S-1-5-18", 0, 0x10, FULL), ace(ADMINS, 0, 0x10, FULL), ace(USER, 0, 0x10, FULL)];
+    assert_eq!(acl_problem(USER, Some(&profile), USER), None);
+    // Created from an elevated prompt: owned by Administrators.
+    assert_eq!(acl_problem(ADMINS, Some(&profile), USER), None);
+    assert!(acl_problem(OTHER, Some(&profile), USER).is_some());
+    assert!(acl_problem(USER, None, USER).is_some());
+    // Users may read: fine. Users may write, append or change the list: refused.
+    let mut list = profile.to_vec();
+    list.push(ace(USERS, 0, 0, READ));
+    assert_eq!(acl_problem(USER, Some(&list), USER), None);
+    for write in [0x2, 0x4, 0x4_0000, 0x8_0000, 0x4000_0000, 0x1000_0000] {
+        let mut list = profile.to_vec();
+        list.push(ace(USERS, 0, 0, READ | write));
+        assert!(acl_problem(USER, Some(&list), USER).is_some(), "{write:#x}");
+        // The same as a callback entry, too.
+        list.last_mut().unwrap().1 = 9;
+        assert!(acl_problem(USER, Some(&list), USER).is_some(), "{write:#x}");
+    }
+    // Deny entries, inherit-only entries and the owner's stand-ins do not count.
+    let mut list = profile.to_vec();
+    list.extend([ace(USERS, 1, 0, FULL), ace(OTHER, 0, INHERIT_ONLY, FULL), ace("S-1-3-4", 0, 0, FULL)]);
+    assert_eq!(acl_problem(USER, Some(&list), USER), None);
+}
+
 #[cfg(unix)]
 #[test]
 fn load_from_reads_the_file_and_reports_problems_with_its_name() {

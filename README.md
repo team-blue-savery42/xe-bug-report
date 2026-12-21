@@ -449,8 +449,9 @@ dir = /opt/intel/oneapi/bin
   removed. Unknown sections are ignored with a warning, so newer files still work.
 - `--xpu-smi` still wins over the file. The file decides which programs run, so it is not used
   when users other than its owner may write to it, or when it belongs to anyone but the user
-  running `xe-bug-report`, root, or (under sudo) the user who ran sudo; a broken or untrusted file
-  stops the run with exit code 1.
+  running `xe-bug-report`, root, or (under sudo) the user who ran sudo. On Windows the same holds
+  for its access list: only the user, Administrators, SYSTEM and TrustedInstaller may own it or
+  write to it. A broken or untrusted file stops the run with exit code 1.
 - `sudo` usually switches to root's home directory, so `sudo xe-bug-report` reads
   `/root/.config/xe-bug-report/config`. To use your own, keep the variables:
   `sudo --preserve-env=HOME,XDG_CONFIG_HOME xe-bug-report`.
