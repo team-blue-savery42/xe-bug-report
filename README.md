@@ -108,7 +108,9 @@ Linux:
 
 Windows (all but `xpu-smi`, `vulkaninfo`, `sycl-ls`, `ocloc`, `unitrace` and `vpl-inspect` ship
 with Windows; those run from the system directory only, `System32`, never from PATH or the
-configuration file):
+configuration file). In an elevated run, programs get no .NET profiler or start-up hook variables
+and PowerShell loads no modules from the user's own folders, since programs that are not elevated
+may change the user environment an elevated run inherits:
 
 | Tool | From | Collects |
 |---|---|---|
