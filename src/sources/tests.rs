@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::*;
-use crate::bundle::source::{Content, Keep, ReadOutcome, ReadResult, Reader, Spec, Status, Touch};
+use crate::bundle::source::{
+    Content, DEFAULT_TIMEOUT, Keep, ReadOutcome, ReadResult, Reader, Spec, Status, Touch,
+};
 
 const PATH_A: &str = "/sys/devices/pci0000:00/0000:00:01.0/0000:01:00.0/0000:02:01.0/0000:03:00.0";
 const PATH_B: &str = "/sys/devices/pci0000:80/0000:80:01.0/0000:84:00.0";
@@ -115,6 +117,10 @@ fn table_invariants_hold_for_every_profile() {
                 assert!(source.profile <= profile, "{p}");
                 assert!(!source.group.is_empty(), "{p}");
                 assert!(source.timeout > Duration::ZERO, "{p}");
+                // The collector gives each read of a file or tree its own limit, not the row's.
+                if matches!(source.spec, Spec::File { .. } | Spec::Tree { .. }) {
+                    assert_eq!(source.timeout, DEFAULT_TIMEOUT, "{p}: a timeout here has no effect");
+                }
                 assert!(source.max_bytes.get() > 0, "{p}");
             }
         }
