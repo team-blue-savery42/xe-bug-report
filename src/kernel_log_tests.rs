@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Unit tests for `src/sources/linux/extract.rs`.
+//! Unit tests for `src/kernel_log.rs`.
 
 use super::*;
 use std::fmt::Write as _;

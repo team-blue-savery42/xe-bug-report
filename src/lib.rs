@@ -14,6 +14,7 @@ pub mod diag;
 pub mod diff;
 pub mod error;
 pub mod guard;
+pub mod kernel_log;
 pub mod pci;
 pub mod procio;
 pub mod redact;

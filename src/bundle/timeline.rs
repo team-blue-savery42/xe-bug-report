@@ -16,6 +16,8 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::kernel_log::{Scope, is_error_line, is_firmware_line};
+
 /// The archive entry of the timeline.
 pub const TIMELINE_NAME: &str = "timeline.txt";
 /// The kernel log of the current boot.
@@ -87,8 +89,7 @@ pub struct Clocks {
 /// The timeline being gathered.
 #[derive(Debug, Default)]
 pub struct Timeline {
-    #[cfg(target_os = "linux")]
-    scope: crate::sources::linux::extract::Scope,
+    scope: Scope,
     clocks: Clocks,
     events: Vec<Event>,
     pending: Vec<Pending>,
@@ -251,18 +252,10 @@ impl Timeline {
     /// driver, DRM or GPU firmware).
     #[must_use]
     pub fn new(addresses: &[String]) -> Self {
-        #[cfg(not(target_os = "linux"))]
-        let _ = addresses;
-        Self {
-            #[cfg(target_os = "linux")]
-            scope: crate::sources::linux::extract::Scope::new(addresses),
-            ..Self::default()
-        }
+        Self { scope: Scope::new(addresses), ..Self::default() }
     }
 
     /// What a kernel message is to the timeline, with the text to show; None when it is not kept.
-    // Only Linux builds have the extract's matchers, which need the scope.
-    #[cfg_attr(not(target_os = "linux"), allow(clippy::unused_self))]
     fn kernel_event(&self, message: &str) -> Option<(Kind, String)> {
         if REPORT_BODY.iter().any(|body| message.starts_with(body)) {
             return None;
@@ -286,15 +279,11 @@ impl Timeline {
         {
             return Some((Kind::Milestone, message.to_owned()));
         }
-        #[cfg(target_os = "linux")]
-        {
-            use crate::sources::linux::extract::{is_error_line, is_firmware_line};
-            if is_error_line(message, &self.scope) {
-                return Some((Kind::GpuError, message.to_owned()));
-            }
-            if is_firmware_line(message, &self.scope) {
-                return Some((Kind::Milestone, message.to_owned()));
-            }
+        if is_error_line(message, &self.scope) {
+            return Some((Kind::GpuError, message.to_owned()));
+        }
+        if is_firmware_line(message, &self.scope) {
+            return Some((Kind::Milestone, message.to_owned()));
         }
         None
     }

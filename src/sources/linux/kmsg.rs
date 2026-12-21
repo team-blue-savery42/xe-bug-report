@@ -16,12 +16,12 @@ use crate::sys::unix::monotonic_now;
 use crate::units::Bytes;
 
 use super::debugfs::{collected, needs_text, skipped};
-use super::extract::{Scope, extract_kernel_log, is_error_line};
 use super::text::{
     JournalVerdict, classify_journal, describe_window, format_kmsg_record, journal_argv, journal_micros,
     journal_since_argv, kmsg_timestamp, render_journal_json,
 };
 use crate::bundle::timeline::parse_kernel_line;
+use crate::kernel_log::{Scope, extract_kernel_log, is_error_line};
 
 /// The kernel ring buffer device.
 pub const KMSG_PATH: &str = "/dev/kmsg";

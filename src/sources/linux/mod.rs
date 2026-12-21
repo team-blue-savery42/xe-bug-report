@@ -14,7 +14,6 @@ pub mod devcd_index;
 pub mod display;
 pub mod drm_clients;
 pub mod drm_ras;
-pub mod extract;
 pub mod gate;
 pub mod gpu_fds;
 pub mod gpu_state;
@@ -508,7 +507,7 @@ fn kernel_sources(options: &SourceOptions) -> Vec<Source> {
         };
         let since = options.since;
         let path = rel_path.to_owned();
-        let scope = extract::Scope::new(&gpu_and_bridge_addresses(options));
+        let scope = crate::kernel_log::Scope::new(&gpu_and_bridge_addresses(options));
         out.push(
             builtin(
                 rel_path,
@@ -1409,7 +1408,7 @@ pub fn nvm_sources(options: &SourceOptions) -> Vec<Source> {
 /// The kernel messages logged while the collection ran; the last row of the table.
 #[must_use]
 pub fn kmsg_during_source(options: &SourceOptions) -> Source {
-    let scope = extract::Scope::new(&gpu_and_bridge_addresses(options));
+    let scope = crate::kernel_log::Scope::new(&gpu_and_bridge_addresses(options));
     kmsg_during_row(options, move |ring, realtime| {
         kmsg::kernel_log_during("kernel/kmsg-during.txt", ring, realtime, &scope)
     })

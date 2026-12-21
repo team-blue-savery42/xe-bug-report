@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
-//! A short file to read first, derived from the kernel log that was already collected: the GPU
-//! firmware lines and the first and last GPU errors with a little context.
+//! The GPU lines of a Linux kernel log: which lines are GPU errors and firmware lines, and a short
+//! file to read first, derived from the kernel log that was already collected: the GPU firmware
+//! lines and the first and last GPU errors with a little context. Plain text functions, used by the
+//! Linux kernel log sources and by the timeline.
 //!
 //! A noisy boot can push the first error out of a tail-limited log, and the log itself is megabytes
 //! of USB, network and storage lines. The extract keeps the lines a GPU triage starts from. It is
@@ -272,5 +274,5 @@ pub fn extract_kernel_log(log: &str, origin: &str, log_cut: bool, scope: &Scope)
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-#[path = "extract_tests.rs"]
+#[path = "kernel_log_tests.rs"]
 mod tests;
