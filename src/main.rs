@@ -356,7 +356,7 @@ fn run(args: &Args) -> i32 {
         args.json
     );
 
-    let result = match write_bundle(&request) {
+    let result = match write_bundle(&request, &sources::PLATFORM) {
         Ok(result) => result,
         Err(error) => return fail(args.json, &error.to_string()),
     };

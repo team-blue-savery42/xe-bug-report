@@ -233,6 +233,9 @@ impl Status {
     }
 }
 
+/// The entry that reports the GPU states; the writer files its result lines under this name.
+pub const GPU_STATES_PATH: &str = "system/gpu-states.txt";
+
 /// Bounded, hang-safe file reads handed to builtins. Implemented by the collector over `Guard`.
 pub trait Reader: Sync {
     /// Reads at most `max` bytes of `path`, keeping the head or tail.

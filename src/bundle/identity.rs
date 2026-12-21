@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use crate::guard::Guard;
 use crate::redact;
-use crate::sources::{local_identity, local_identity_without_lookups};
 
 /// How long the name-service lookup may take.
 pub const IDENTITY_LIMIT: Duration = Duration::from_secs(5);
@@ -34,11 +33,15 @@ pub fn from_lookup(
     }
 }
 
-/// Runs `sources::local_identity` under a guard with `limit`, falling back to
-/// `sources::local_identity_without_lookups` (and setting `partial`) when it does not return.
-pub fn resolve_identity(limit: Duration) -> ResolvedIdentity {
+/// Runs `lookup` (which may ask the name service) under a guard with `limit`, falling back to
+/// `without_lookups` (and setting `partial`) when it does not return.
+pub fn resolve_identity(
+    limit: Duration,
+    lookup: fn() -> redact::Context,
+    without_lookups: fn() -> redact::Context,
+) -> ResolvedIdentity {
     let guard = Guard::new(limit);
-    from_lookup(guard.bounded(IDENTITY_GROUP, local_identity), local_identity_without_lookups)
+    from_lookup(guard.bounded(IDENTITY_GROUP, lookup), without_lookups)
 }
 
 #[cfg(test)]

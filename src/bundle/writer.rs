@@ -13,12 +13,13 @@ use crate::bundle::collect::{CollectOptions, collect, remove_outstanding_temp_di
 use crate::bundle::identity::{IDENTITY_LIMIT, resolve_identity};
 use crate::bundle::manifest::{MANIFEST_INDENT, ManifestInput, XpuSmiInfo, json_text, manifest_json};
 use crate::bundle::results::{CheckResults, RESULTS_NAME, gather, results_text};
-use crate::bundle::source::{DeviceGate, Gate, GateState, Source, SourceOptions, Status, UndecidedGate};
+use crate::bundle::source::{
+    DeviceGate, GPU_STATES_PATH, Gate, GateState, Source, SourceOptions, Status, UndecidedGate,
+};
 use crate::bundle::timeline::{TIMELINE_NAME, Timeline};
 use crate::error::Error;
 use crate::guard::Guard;
 use crate::redact;
-use crate::sources;
 use crate::timefmt;
 use crate::units::Bytes;
 
@@ -41,6 +42,30 @@ const GPU_STATE_FAILED: &str = "GPU state: detection failed";
 const OS_DESCRIPTION_LIMIT: Duration = Duration::from_secs(5);
 /// The text shown when `xpu-smi -v` gives no version line.
 const UNKNOWN_VERSION: &str = "unknown";
+
+/// The services of the OS the bundle is collected on. The caller supplies them (the binary passes
+/// `sources::platform()`), so that the writer runs any table and the bundle does not depend on the
+/// source tables.
+#[derive(Debug, Clone, Copy)]
+pub struct Platform {
+    /// The source table for the options.
+    pub table: fn(&SourceOptions) -> Vec<Source>,
+    /// Reads the GPU states, given the options and `--ignore-gpu-state`; None when there is nothing
+    /// to track. Runs under [`Platform::gate_limit`].
+    pub device_gate: fn(&SourceOptions, bool) -> Option<Arc<dyn DeviceGate>>,
+    /// How long [`Platform::device_gate`] may take.
+    pub gate_limit: Duration,
+    /// The kernel log's clock at the start of the collection, if the OS has one.
+    pub kernel_log_stamp: fn() -> Option<Duration>,
+    /// This machine's names; may ask the name service.
+    pub identity: fn() -> redact::Context,
+    /// This machine's names without any lookup; never blocks.
+    pub identity_without_lookups: fn() -> redact::Context,
+    /// One line naming the OS, for the manifest.
+    pub os_description: fn() -> String,
+    /// The version line `xpu-smi -v` prints, for the manifest.
+    pub xpu_smi_version: fn(&Path) -> Option<String>,
+}
 
 /// What the user asked for.
 #[derive(Debug, Clone)]
@@ -108,36 +133,33 @@ pub fn partial_path(output: &Path) -> PathBuf {
 
 /// Collects every selected source into a zip at `request.output`.
 ///
-/// The sources are the table of this OS for `request.options` ([`sources::sources`]), with the start
-/// of the collection stamped on the options. The archive is only moved into place when it is
+/// The sources are `platform.table` for `request.options`, with the start of the collection
+/// stamped on the options. The archive is only moved into place when it is
 /// complete; any error, a panic or the backstop leaves nothing behind. A signal does: there is no
 /// signal handler, so SIGTERM, SIGINT or SIGHUP end the process at once and leave
 /// `<output>.partial` (and a command output directory in `$TMPDIR`) behind.
 ///
 /// Unless `request.ignore_gpu_state` is set, the GPU states are read first and the sources that
 /// would go through a failed or wedged GPU are skipped with the reason.
-pub fn write_bundle(request: &BundleRequest) -> Result<BundleResult, Error> {
+pub fn write_bundle(request: &BundleRequest, platform: &Platform) -> Result<BundleResult, Error> {
     // The detection may not take longer than the run has left.
-    let limit = request.deadline.map_or(sources::GATE_DETECTION_LIMIT, |deadline| {
-        sources::GATE_DETECTION_LIMIT.min(deadline.saturating_duration_since(Instant::now()))
+    let limit = request.deadline.map_or(platform.gate_limit, |deadline| {
+        platform.gate_limit.min(deadline.saturating_duration_since(Instant::now()))
     });
-    let (gate, note) = detect_gate(request, limit, sources::device_gate);
+    let (gate, note) = detect_gate(request, limit, platform.device_gate);
     // The start is stamped on the options the table is built from, after the detection (which can
     // take seconds) and as late as the table allows: the row that reports what the run provoked
     // takes it through its closure. The name lookup of `write_archive` comes after it and is inside
     // the window.
     let mut options = request.options.clone();
-    stamp_start(&mut options);
-    write_archive(request, sources::sources(&options).into(), gate, note)
+    stamp_start(&mut options, platform);
+    write_archive(request, platform, (platform.table)(&options).into(), gate, note)
 }
 
-/// Records now as the start of the collection: the wall clock and (Linux) the newest `/dev/kmsg` stamp.
-fn stamp_start(options: &mut SourceOptions) {
+/// Records now as the start of the collection: the wall clock and the kernel log's clock.
+fn stamp_start(options: &mut SourceOptions, platform: &Platform) {
     options.started_realtime = SystemTime::now().duration_since(UNIX_EPOCH).ok();
-    #[cfg(target_os = "linux")]
-    {
-        options.started_kmsg = sources::linux::kmsg::newest_stamp(Path::new(sources::linux::kmsg::KMSG_PATH));
-    }
+    options.started_kmsg = (platform.kernel_log_stamp)();
 }
 
 /// Reads the GPU states with `detector` within `limit`. When it hangs or panics the gate blocks every
@@ -162,27 +184,33 @@ fn detect_gate(
     }
 }
 
-/// [`write_bundle`] for an explicit source list (the tests use fake sources), without a device
-/// gate.
+/// [`write_bundle`] for an explicit source list (the tests use fake sources) instead of
+/// `platform.table`, without a device gate.
 ///
 /// `request.options.xpu_smi` is the xpu-smi executable to run (None: its sources are skipped) and
 /// is recorded in the manifest with its version.
-pub fn write_bundle_with(request: &BundleRequest, table: Arc<[Source]>) -> Result<BundleResult, Error> {
-    write_archive(request, table, None, None)
+pub fn write_bundle_with(
+    request: &BundleRequest,
+    platform: &Platform,
+    table: Arc<[Source]>,
+) -> Result<BundleResult, Error> {
+    write_archive(request, platform, table, None, None)
 }
 
 /// [`write_bundle_with`] with a device gate (the tests use a fake one).
 pub fn write_bundle_with_gate(
     request: &BundleRequest,
+    platform: &Platform,
     table: Arc<[Source]>,
     gate: Option<Arc<dyn DeviceGate>>,
 ) -> Result<BundleResult, Error> {
-    write_archive(request, table, gate, None)
+    write_archive(request, platform, table, gate, None)
 }
 
 /// Writes the archive. `gate_note` is a result line about the GPU states to put in `results.txt`.
 fn write_archive(
     request: &BundleRequest,
+    platform: &Platform,
     table: Arc<[Source]>,
     device_gate: Option<Arc<dyn DeviceGate>>,
     gate_note: Option<&str>,
@@ -205,7 +233,7 @@ fn write_archive(
 
     // Without rules nothing is replaced, so the name lookup would be wasted time.
     let (identity, identity_partial) = if request.rules.any() {
-        let resolved = resolve_identity(IDENTITY_LIMIT);
+        let resolved = resolve_identity(IDENTITY_LIMIT, platform.identity, platform.identity_without_lookups);
         (resolved.context, resolved.partial)
     } else {
         (redact::Context::default(), false)
@@ -233,16 +261,16 @@ fn write_archive(
     };
     let mut zip = zip.into_inner();
     if let Some(note) = gate_note {
-        results
-            .push(CheckResults { path: sources::GPU_STATES_PATH.to_owned(), lines: vec![note.to_owned()] });
+        results.push(CheckResults { path: GPU_STATES_PATH.to_owned(), lines: vec![note.to_owned()] });
     }
     let (timeline_text, timeline_result) = timeline.finish(started);
     zip.add(TIMELINE_NAME, timeline_text.as_bytes(), started)?;
     results.push(CheckResults { path: TIMELINE_NAME.to_owned(), lines: vec![timeline_result] });
     zip.add(RESULTS_NAME, results_text(&results).as_bytes(), started)?;
 
-    let xpu_smi = request.options.xpu_smi.as_deref().map(|path| xpu_smi_info(path, request, &identity));
-    let os = Guard::new(OS_DESCRIPTION_LIMIT).bounded("os", sources::os_description).unwrap_or_default();
+    let xpu_smi =
+        request.options.xpu_smi.as_deref().map(|path| xpu_smi_info(path, request, platform, &identity));
+    let os = Guard::new(OS_DESCRIPTION_LIMIT).bounded("os", platform.os_description).unwrap_or_default();
     let compression = if ZipWriter::deflate_available() { Compression::Deflate } else { Compression::Stored };
     let document = manifest_json(&ManifestInput {
         artifacts: &artifacts,
@@ -263,10 +291,16 @@ fn write_archive(
 
 /// The xpu-smi path and version line for the manifest. The version goes through the redaction
 /// rules as well, in case a build embeds a host name.
-fn xpu_smi_info(path: &Path, request: &BundleRequest, identity: &redact::Context) -> XpuSmiInfo {
+fn xpu_smi_info(
+    path: &Path,
+    request: &BundleRequest,
+    platform: &Platform,
+    identity: &redact::Context,
+) -> XpuSmiInfo {
     let owned = path.to_path_buf();
+    let version_of = platform.xpu_smi_version;
     let version = Guard::new(XPU_SMI_VERSION_LIMIT)
-        .bounded("xpu-smi-version", move || sources::xpu_smi_version(&owned))
+        .bounded("xpu-smi-version", move || version_of(&owned))
         .flatten()
         .map_or_else(
             || UNKNOWN_VERSION.to_owned(),

@@ -33,6 +33,7 @@ use std::time::Duration;
 
 use crate::bundle::source::{DeviceGate, Gate, GpuDevice, Profile, Source, SourceOptions};
 use crate::bundle::summary::Privilege;
+use crate::bundle::writer::Platform;
 use crate::pci::PciAddress;
 use crate::procio::{ChildOutcome, find_in_path, run_child, self_executable_path};
 use crate::redact;
@@ -53,8 +54,7 @@ pub const ENUMERATION_LIMIT: Duration = Duration::from_secs(5);
 #[cfg(windows)]
 pub const ENUMERATION_LIMIT: Duration = Duration::from_secs(windows::gpus::ENUMERATION_TIMEOUT.as_secs() + 5);
 
-/// The entry that reports the GPU states; the writer files its result lines under this name.
-pub const GPU_STATES_PATH: &str = "system/gpu-states.txt";
+pub use crate::bundle::source::GPU_STATES_PATH;
 
 /// What the RAS counter query prints when this xpu-smi does not know the fields.
 pub const RAS_COUNTERS_UNSUPPORTED_MARKER: &str = "No valid metrics matched";
@@ -604,6 +604,30 @@ pub fn local_identity_without_lookups() -> redact::Context {
     #[cfg(not(any(target_os = "linux", windows)))]
     {
         redact::Context::default()
+    }
+}
+
+/// The services of this OS that [`crate::bundle::writer::write_bundle`] needs.
+pub const PLATFORM: Platform = Platform {
+    table: sources,
+    device_gate,
+    gate_limit: GATE_DETECTION_LIMIT,
+    kernel_log_stamp,
+    identity: local_identity,
+    identity_without_lookups: local_identity_without_lookups,
+    os_description,
+    xpu_smi_version,
+};
+
+/// The kernel log's clock now: the newest `/dev/kmsg` stamp on Linux, None elsewhere.
+fn kernel_log_stamp() -> Option<Duration> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::kmsg::newest_stamp(Path::new(linux::kmsg::KMSG_PATH))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
     }
 }
 

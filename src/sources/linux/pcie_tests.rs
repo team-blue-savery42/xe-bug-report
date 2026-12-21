@@ -414,3 +414,31 @@ fn the_link_chain_is_truncated_when_the_extended_space_is_unreadable() {
     // The link lines are still there.
     assert!(text.contains("0000:00:01.0 (root port)\n"));
 }
+
+#[test]
+fn an_unprivileged_link_chain_is_truncated_with_the_sys_admin_gate() {
+    use crate::bundle::source::{Gate, Profile, Source};
+    let dir = PrivateTempDir::create("chain").unwrap();
+    let root = dir.path().to_owned();
+    std::fs::create_dir_all(root.join("0000:03:00.0")).unwrap();
+    std::fs::write(root.join("0000:03:00.0/current_link_speed"), "16.0 GT/s PCIe\n").unwrap();
+    // What sysfs hands a reader without CAP_SYS_ADMIN: the first 64 bytes.
+    std::fs::write(root.join("0000:03:00.0/config"), [0u8; 64]).unwrap();
+    let os_path = "/sys/devices/pci0000:00/0000:00:01.0/0000:03:00.0";
+    let rel = "pci/x/link-chain.txt";
+    let produce = move |reader: &dyn Reader| link_chain(reader, &root, &gpu(), os_path, rel);
+    let source = Source::builtin(rel, Box::new(produce), Profile::Minimal, "test").gate(Gate::SysAdmin);
+    let mut text = String::new();
+    let mut sink = |name: &str, data: &[u8]| {
+        if name == rel {
+            text = String::from_utf8_lossy(data).into_owned();
+        }
+        Ok(())
+    };
+    let artifacts =
+        crate::bundle::collect::collect(vec![source].into(), &Default::default(), &mut sink, &mut || Ok(()))
+            .unwrap();
+    assert_eq!(artifacts[0].status, Status::Truncated);
+    assert_eq!(artifacts[0].gate, Gate::SysAdmin);
+    assert!(text.contains("ACS: needs root"), "{text}");
+}
