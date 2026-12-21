@@ -117,6 +117,8 @@ fn run_child_full(
     // tools that find their own installation from argv[0] (icpx) need its full path then.
     let (resolved, arg0) = if has_separator(program) {
         (PathBuf::from(program), program.clone())
+    } else if let Some(path) = imp::system_tool(program) {
+        (path, program.clone())
     } else if let Some(path) = configured_tool(program) {
         let arg0 = path.to_string_lossy().into_owned();
         (path, arg0)
@@ -229,13 +231,48 @@ pub fn read_nonblocking_bounded(path: &Path, max: Bytes, keep: Keep) -> ReadResu
 ///
 /// A bare `program` is first looked up in the [`ToolLocations`] installed with
 /// [`set_tool_locations`] (the configuration file): its own entry, then the extra directories.
+///
+/// A program that ships with Windows ([`WINDOWS_TOOLS`]) is looked up only in the system directory,
+/// never on PATH or in the configuration file: a directory on PATH that other users may write to
+/// would otherwise put their program in place of it, in an elevated run too.
 pub fn find_in_path(program: &str) -> Option<PathBuf> {
-    if !has_separator(program)
-        && let Some(found) = configured_tool(program)
-    {
-        return Some(found);
+    if !has_separator(program) {
+        if let Some(path) = imp::system_tool(program) {
+            return path.is_file().then_some(path);
+        }
+        if let Some(found) = configured_tool(program) {
+            return Some(found);
+        }
     }
     imp::find_in_path(program)
+}
+
+/// The programs that ship with Windows, by the name the sources run them with, and where each is
+/// below the system directory.
+#[cfg(any(windows, test))]
+const WINDOWS_TOOLS: [(&str, &str); 13] = [
+    ("bcdedit", "bcdedit.exe"),
+    ("driverquery", "driverquery.exe"),
+    ("dxdiag", "dxdiag.exe"),
+    ("logman", "logman.exe"),
+    ("pnputil", "pnputil.exe"),
+    ("powercfg", "powercfg.exe"),
+    ("powershell", r"WindowsPowerShell\v1.0\powershell.exe"),
+    ("reg", "reg.exe"),
+    ("systeminfo", "systeminfo.exe"),
+    ("wevtutil", "wevtutil.exe"),
+    ("whoami", "whoami.exe"),
+    ("wpr", "wpr.exe"),
+    ("wsl", "wsl.exe"),
+];
+
+/// Where the bare `program` is below the system directory when it ships with Windows. Names
+/// compare ignoring ASCII case and a trailing `.exe`.
+#[cfg(any(windows, test))]
+pub(crate) fn windows_tool(program: &str) -> Option<&'static str> {
+    let lower = program.to_ascii_lowercase();
+    let name = lower.strip_suffix(".exe").unwrap_or(&lower);
+    WINDOWS_TOOLS.iter().find(|(tool, _)| *tool == name).map(|(_, rel)| *rel)
 }
 
 /// Where the configuration file places the bare `program`, if it does.

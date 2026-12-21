@@ -391,6 +391,25 @@ fn powershell_scripts_survive_command_line_quoting() {
 }
 
 #[test]
+fn programs_are_windows_tools_or_named_third_party_ones() {
+    // The README lists which tools ship with Windows; those run from the system directory only.
+    const THIRD_PARTY: [&str; 6] = ["xpu-smi", "vulkaninfo", "sycl-ls", "ocloc", "unitrace", "vpl-inspect"];
+    let options = SourceOptions { profile: Profile::Full, ..SourceOptions::default() };
+    let mut seen = 0;
+    for s in &rows(&options) {
+        let Spec::Command { argv } = &s.spec else { continue };
+        seen += 1;
+        let program = argv[0].as_str();
+        assert!(
+            THIRD_PARTY.contains(&program) || crate::procio::windows_tool(program).is_some(),
+            "{}: {program}",
+            s.rel_path
+        );
+    }
+    assert!(seen >= 20, "{seen}");
+}
+
+#[test]
 fn commands() {
     let sources = rows(&SourceOptions::default());
     assert_eq!(argv(row(&sources, "system/systeminfo.txt")), ["systeminfo"]);

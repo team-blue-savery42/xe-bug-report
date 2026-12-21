@@ -107,7 +107,8 @@ Linux:
 | `unitrace` | [Intel PTI-GPU](https://github.com/intel/pti-gpu) | `tools/unitrace-version.txt` |
 
 Windows (all but `xpu-smi`, `vulkaninfo`, `sycl-ls`, `ocloc`, `unitrace` and `vpl-inspect` ship
-with Windows):
+with Windows; those run from the system directory only, `System32`, never from PATH or the
+configuration file):
 
 | Tool | From | Collects |
 |---|---|---|
