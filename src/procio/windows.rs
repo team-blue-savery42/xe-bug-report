@@ -7,10 +7,12 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use super::{capacity, is_utf8_allowing_cut_tail, parse_pathext, pathext_candidates, read_stream};
 use crate::bundle::source::{Keep, ReadOutcome, ReadResult};
+use crate::sys;
 use crate::sys::windows::{CREATE_NO_WINDOW, Job, oem_to_utf8};
 use crate::units::Bytes;
 
@@ -138,6 +140,21 @@ fn enter_at_tail(file: &mut File, cap: usize) -> bool {
         return false;
     };
     file.seek(SeekFrom::Start(skip)).is_ok()
+}
+
+/// The system directory, read once; `C:\Windows\System32` when it cannot be read, so a program
+/// that ships with Windows is still never looked up on PATH.
+fn system_directory() -> &'static Path {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        sys::windows::system_directory().unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32"))
+    })
+}
+
+/// The full path of `program` when it ships with Windows ([`super::WINDOWS_TOOLS`]), whether or
+/// not it is there; None for any other program.
+pub(super) fn system_tool(program: &str) -> Option<PathBuf> {
+    super::windows_tool(program).map(|rel| system_directory().join(rel))
 }
 
 /// See [`super::find_in_path`]: PATH and PATHEXT only, never the current directory.

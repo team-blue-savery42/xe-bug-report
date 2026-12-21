@@ -113,6 +113,11 @@ fn enter_at_tail(file: &mut File, cap: usize) -> bool {
     file.seek(SeekFrom::Start(skip)).is_ok()
 }
 
+/// Unix has no programs that must come from one directory.
+pub(super) fn system_tool(_program: &str) -> Option<PathBuf> {
+    None
+}
+
 /// See [`super::find_in_path`].
 pub(super) fn find_in_path(program: &str) -> Option<PathBuf> {
     if program.is_empty() {

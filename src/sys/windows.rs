@@ -4,10 +4,11 @@
 //! handler. Every `unsafe` block carries a `// SAFETY:` comment.
 #![allow(unsafe_code)]
 
+use std::ffi::OsString;
 use std::io;
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::AsRawHandle;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -29,6 +30,7 @@ use windows_sys::Win32::System::JobObjects::{
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
     TerminateJobObject,
 };
+use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 /// `CREATE_NO_WINDOW` for `CommandExt::creation_flags`.
@@ -325,6 +327,28 @@ fn dacl_entries(dacl: *mut ACL) -> Vec<AceEntry> {
         out.push((sid_string(sid).unwrap_or_default(), header.AceType, header.AceFlags, mask));
     }
     out
+}
+
+/// The system directory (`GetSystemDirectoryW`, normally `C:\Windows\System32`); None when it
+/// cannot be read.
+#[must_use]
+pub fn system_directory() -> Option<PathBuf> {
+    let mut buffer = vec![0u16; 260];
+    // Two tries: the first call reports the size needed when the buffer is too small.
+    for _ in 0..2 {
+        let size = u32::try_from(buffer.len()).ok()?;
+        // SAFETY: `buffer` holds `size` writable UTF-16 units.
+        let written = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), size) } as usize;
+        if written == 0 {
+            return None;
+        }
+        if written < buffer.len() {
+            buffer.truncate(written);
+            return Some(PathBuf::from(OsString::from_wide(&buffer)));
+        }
+        buffer.resize(written, 0);
+    }
+    None
 }
 
 /// `path` as a NUL-terminated UTF-16 string; `InvalidInput` when it holds a NUL.

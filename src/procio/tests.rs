@@ -291,3 +291,14 @@ fn a_missing_program_is_not_found() {
     assert_eq!(r.outcome, ChildOutcome::NotFound);
     assert!(r.output.is_empty());
 }
+
+#[test]
+fn windows_tools_come_from_the_system_directory() {
+    assert_eq!(windows_tool("reg"), Some("reg.exe"));
+    assert_eq!(windows_tool("REG.EXE"), Some("reg.exe"));
+    assert_eq!(windows_tool("powershell.exe"), Some(r"WindowsPowerShell\v1.0\powershell.exe"));
+    assert_eq!(windows_tool("wsl.exe"), Some("wsl.exe"));
+    for other in ["xpu-smi", "vulkaninfo", "regedit", "reg.com", ""] {
+        assert_eq!(windows_tool(other), None, "{other}");
+    }
+}
