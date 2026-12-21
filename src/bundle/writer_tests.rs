@@ -13,6 +13,25 @@ use crate::bundle::source::{Profile, Touch};
 use crate::pci::PciAddress;
 use crate::procio::find_in_path;
 
+/// The host this test bundle claims to come from.
+const TEST_HOST: &str = "bench-host-7";
+
+fn test_identity() -> redact::Context {
+    redact::Context { hostnames: vec![TEST_HOST.to_owned()], user_names: Vec::new() }
+}
+
+/// Services that touch nothing on the host: the tests pass their own tables and gates.
+const PLATFORM: Platform = Platform {
+    table: |_| Vec::new(),
+    device_gate: |_, _| None,
+    gate_limit: Duration::from_secs(1),
+    kernel_log_stamp: || None,
+    identity: test_identity,
+    identity_without_lookups: test_identity,
+    os_description: || "Test OS 1.0".to_owned(),
+    xpu_smi_version: |_| Some("xpu-smi version 9".to_owned()),
+};
+
 fn request(output: &Path) -> BundleRequest {
     BundleRequest {
         output: output.to_path_buf(),
@@ -92,7 +111,7 @@ fn the_partial_path_appends_to_the_whole_name() {
 fn a_bundle_lists_manifest_last_and_passes_unzip() {
     let tmp = tempfile::tempdir().unwrap();
     let output = tmp.path().join("bundle.zip");
-    let result = write_bundle_with(&request(&output), fake_sources(tmp.path())).unwrap();
+    let result = write_bundle_with(&request(&output), &PLATFORM, fake_sources(tmp.path())).unwrap();
 
     assert_eq!(result.artifacts.len(), 6);
     assert_eq!(result.archive_bytes.get(), fs::metadata(&output).unwrap().len());
@@ -185,7 +204,7 @@ fn a_checkpoint_source_finds_the_earlier_entries_on_disk() {
         )
         .checkpoint(),
     ];
-    write_bundle_with(&request(&output), sources.into()).unwrap();
+    write_bundle_with(&request(&output), &PLATFORM, sources.into()).unwrap();
     let on_disk = seen.lock().unwrap().clone();
     assert_eq!(local_entries(&on_disk), [("system/one.txt".to_owned(), b"hello\n".to_vec())]);
 }
@@ -194,7 +213,7 @@ fn a_checkpoint_source_finds_the_earlier_entries_on_disk() {
 fn the_manifest_is_indented_by_two_and_ends_with_a_newline() {
     let tmp = tempfile::tempdir().unwrap();
     let output = tmp.path().join("bundle.zip");
-    write_bundle_with(&request(&output), fake_sources(tmp.path())).unwrap();
+    write_bundle_with(&request(&output), &PLATFORM, fake_sources(tmp.path())).unwrap();
     let Some(text) = entry_text(&output, "manifest.json") else { return };
     assert!(text.starts_with("{\n  \"schema\": 1,\n"), "{text}");
     assert!(text.ends_with("}\n"), "{text}");
@@ -213,7 +232,7 @@ fn xpu_smi_is_recorded_in_the_manifest_when_found() {
         "t",
     )]
     .into();
-    let result = write_bundle_with(&request, sources).unwrap();
+    let result = write_bundle_with(&request, &PLATFORM, sources).unwrap();
     assert_eq!(result.artifacts[0].status, Status::Collected);
     let Some(manifest) = manifest_of(&output) else { return };
     assert_eq!(manifest["xpu_smi"]["path"], "/bin/sh");
@@ -224,16 +243,15 @@ fn xpu_smi_is_recorded_in_the_manifest_when_found() {
 fn redaction_is_applied_and_recorded() {
     let tmp = tempfile::tempdir().unwrap();
     let output = tmp.path().join("bundle.zip");
-    let identity = resolve_identity(IDENTITY_LIMIT).context;
-    let Some(host) = identity.hostnames.first().cloned() else { return };
+    let host = TEST_HOST;
     fs::write(tmp.path().join("f.txt"), format!("on {host} up\n")).unwrap();
     let mut request = request(&output);
     request.rules = redact::Rules::default();
     let sources: Arc<[Source]> =
         vec![Source::file("system/f.txt", tmp.path().join("f.txt"), Profile::Minimal, "t")].into();
-    write_bundle_with(&request, sources).unwrap();
+    write_bundle_with(&request, &PLATFORM, sources).unwrap();
     let Some(text) = entry_text(&output, "system/f.txt") else { return };
-    assert!(!text.contains(&host), "{text}");
+    assert!(!text.contains(host), "{text}");
     assert!(text.contains("<host>"), "{text}");
     let manifest = manifest_of(&output).unwrap();
     assert_eq!(manifest["redaction"], serde_json::json!(["serials", "hostname", "users", "addresses"]));
@@ -245,7 +263,7 @@ fn an_expired_deadline_still_finishes_the_archive() {
     let output = tmp.path().join("bundle.zip");
     let mut request = request(&output);
     request.deadline = Some(Instant::now());
-    let result = write_bundle_with(&request, fake_sources(tmp.path())).unwrap();
+    let result = write_bundle_with(&request, &PLATFORM, fake_sources(tmp.path())).unwrap();
     assert!(result.artifacts.iter().all(|a| a.status == Status::Skipped));
     assert!(result.artifacts.iter().all(|a| a.reason == "collector deadline reached"));
     let Some(test) = unzip(&["-t"], &output) else { return };
@@ -258,7 +276,7 @@ fn an_existing_output_is_refused_and_left_alone() {
     let tmp = tempfile::tempdir().unwrap();
     let output = tmp.path().join("exists.zip");
     fs::write(&output, "x").unwrap();
-    let error = write_bundle_with(&request(&output), fake_sources(tmp.path())).unwrap_err();
+    let error = write_bundle_with(&request(&output), &PLATFORM, fake_sources(tmp.path())).unwrap_err();
     assert!(matches!(error, Error::OutputExists(_)));
     assert_eq!(error.to_string(), format!("{} already exists", output.display()));
     assert_eq!(fs::read_to_string(&output).unwrap(), "x");
@@ -269,7 +287,7 @@ fn an_existing_output_is_refused_and_left_alone() {
 fn an_unwritable_directory_is_reported_without_a_trace() {
     let tmp = tempfile::tempdir().unwrap();
     let output = tmp.path().join("no-such-dir/out.zip");
-    let error = write_bundle_with(&request(&output), fake_sources(tmp.path())).unwrap_err();
+    let error = write_bundle_with(&request(&output), &PLATFORM, fake_sources(tmp.path())).unwrap_err();
     assert!(matches!(error, Error::OutputUnwritable { .. }), "{error}");
     assert!(error.to_string().starts_with("cannot create "), "{error}");
     assert!(!tmp.path().join("no-such-dir").exists());
@@ -281,7 +299,7 @@ fn a_non_utf8_output_path_works() {
     use std::os::unix::ffi::OsStrExt;
     let tmp = tempfile::tempdir().unwrap();
     let output = tmp.path().join(OsStr::from_bytes(b"bad\xffname.zip"));
-    let result = write_bundle_with(&request(&output), fake_sources(tmp.path())).unwrap();
+    let result = write_bundle_with(&request(&output), &PLATFORM, fake_sources(tmp.path())).unwrap();
     assert!(output.exists());
     let json = crate::bundle::summary::json_result(&result, &output);
     let text = json_text(&json, crate::bundle::summary::JSON_INDENT);
@@ -301,7 +319,7 @@ fn no_output_directory_survives_a_bundle() {
     let sources: Arc<[Source]> =
         vec![Source::command("tools/out/", &["/bin/sh", "-c", &script, "{outdir}"], Profile::Minimal, "t")]
             .into();
-    let result = write_bundle_with(&request(&output), sources).unwrap();
+    let result = write_bundle_with(&request(&output), &PLATFORM, sources).unwrap();
     assert_eq!(result.artifacts[0].status, Status::Collected);
     let dir = PathBuf::from(fs::read_to_string(&marker).unwrap().trim());
     assert!(!dir.exists(), "{} survived", dir.display());
@@ -389,7 +407,7 @@ fn a_gate_skips_the_sources_of_a_failed_gpu_in_the_manifest() {
     ]
     .into();
     let gate: Arc<dyn DeviceGate> = Arc::new(FailsOne { bad });
-    write_bundle_with_gate(&request(&output), table, Some(gate)).unwrap();
+    write_bundle_with_gate(&request(&output), &PLATFORM, table, Some(gate)).unwrap();
 
     let Some(manifest) = manifest_of(&output) else { return };
     let seen: Vec<(&str, &str, Option<&str>)> = manifest["sources"]
@@ -433,7 +451,7 @@ fn a_detection_that_hangs_blocks_every_source_that_goes_through_a_gpu() {
     };
     let (gate, note) = detect_gate(&request, Duration::from_millis(50), hang);
     assert_eq!(note, Some("GPU state: detection timed out"));
-    let result = write_archive(&request, blocked_table(tmp.path()), gate, note).unwrap();
+    let result = write_archive(&request, &PLATFORM, blocked_table(tmp.path()), gate, note).unwrap();
 
     let reasons: Vec<(Status, &str)> =
         result.artifacts.iter().map(|a| (a.status, a.reason.as_str())).collect();
@@ -493,7 +511,9 @@ fn the_start_is_stamped_on_the_wall_clock_to_the_microsecond() {
     let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     let mut options = SourceOptions::default();
     assert_eq!((options.started_realtime, options.started_kmsg), (None, None));
-    stamp_start(&mut options);
+    let platform = Platform { kernel_log_stamp: || Some(Duration::from_micros(42)), ..PLATFORM };
+    stamp_start(&mut options, &platform);
     let after = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     assert!((before..=after).contains(&options.started_realtime.unwrap()));
+    assert_eq!(options.started_kmsg, Some(Duration::from_micros(42)));
 }
