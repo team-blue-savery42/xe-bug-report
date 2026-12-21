@@ -210,10 +210,59 @@ fn trust_problem(mode: u32, owner: u32, euid: u32, sudo_uid: Option<u32>) -> Opt
     None
 }
 
-/// See the Unix version; Windows ACLs are not inspected.
-#[cfg(not(unix))]
-fn check_trust(_path: &Path) -> Result<(), String> {
-    Ok(())
+/// Refuses a file that anyone but the user running the tool, Administrators, SYSTEM or
+/// `TrustedInstaller` owns or may write to, like the Unix version; also a file whose access list
+/// cannot be read, or that has none (everyone may then write to it).
+#[cfg(windows)]
+fn check_trust(path: &Path) -> Result<(), String> {
+    let refuse = |problem: String| Err(format!("{}: {problem}", path.display()));
+    let Some(user) = crate::sys::windows::current_user_sid() else {
+        return refuse("the user running the tool cannot be determined, so it is not used".to_owned());
+    };
+    match crate::sys::windows::file_owner_and_dacl(path) {
+        Ok((owner, dacl)) => {
+            acl_problem(&owner, dacl.as_deref(), &user).map_or(Ok(()), |p| refuse(p.to_owned()))
+        }
+        Err(e) => refuse(format!("its access list cannot be read ({e}), so it is not used")),
+    }
+}
+
+/// Who may own or write to the file besides the user running the tool: SYSTEM, Administrators,
+/// `TrustedInstaller`, and OWNER RIGHTS and CREATOR OWNER, which stand for the owner.
+#[cfg(any(windows, test))]
+const TRUSTED_SIDS: [&str; 5] = [
+    "S-1-5-18",
+    "S-1-5-32-544",
+    "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+    "S-1-3-4",
+    "S-1-3-0",
+];
+
+/// Rights that let a user change what the file says: write and append data, change its access
+/// list or owner, generic write and generic all.
+#[cfg(any(windows, test))]
+const WRITE_RIGHTS: u32 = 0x2 | 0x4 | 0x4_0000 | 0x8_0000 | 0x4000_0000 | 0x1000_0000;
+
+/// `INHERIT_ONLY_ACE`: the entry applies to objects created below, not to this one.
+#[cfg(any(windows, test))]
+const INHERIT_ONLY: u8 = 0x08;
+
+/// Why a file owned by `owner` with access list `dacl` (None: no list) is not trusted by the user
+/// `user` (all SID strings); None when it is. Only access-allowed entries count, so an entry that
+/// grants write access to another user refuses the file even when a deny entry would win.
+#[cfg(any(windows, test))]
+fn acl_problem(owner: &str, dacl: Option<&[(String, u8, u8, u32)]>, user: &str) -> Option<&'static str> {
+    let trusted = |sid: &str| sid == user || TRUSTED_SIDS.contains(&sid);
+    if !trusted(owner) {
+        return Some("it belongs to another user, so it is not used");
+    }
+    let Some(dacl) = dacl else {
+        return Some("it has no access list, so everyone may write to it and it is not used");
+    };
+    let others_may_write = dacl.iter().any(|(sid, kind, flags, mask)| {
+        matches!(kind, 0 | 9) && flags & INHERIT_ONLY == 0 && mask & WRITE_RIGHTS != 0 && !trusted(sid)
+    });
+    others_may_write.then_some("other users may write to it, so it is not used (remove their write access)")
 }
 
 #[cfg(test)]
